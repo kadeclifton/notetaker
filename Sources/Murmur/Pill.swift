@@ -286,6 +286,8 @@ struct PillView: View {
     /// at 78% rather than the system gray: 4.9:1 or better on the dark HUD and on Liquid Glass over
     /// light, dark or mid-gray backgrounds.
     static let secondary = Color.primary.opacity(0.78)
+    /// The waveform and the working bars: the pill is always dark, so white.
+    static let ink = Color.white
 
     var body: some View {
         ZStack {
@@ -398,8 +400,11 @@ private struct PillSurface: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
+            // Dark glass, like the HUD before it: the same pill on every macOS, and the waveform,
+            // the check and the warning keep their contrast over any wallpaper.
             content
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(.regular.tint(Color.black.opacity(0.5)), in: Capsule())
+                .environment(\.colorScheme, .dark)
         } else {
             frosted(content)
         }
@@ -449,13 +454,19 @@ private struct HUDMaterial: NSViewRepresentable {
     }
 }
 
-/// The red recording light, breathing gently (still with Reduce Motion).
+/// The red recording light, breathing gently between full and 60% (still with Reduce Motion).
 private struct RecordingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
     var body: some View {
         Image(systemName: "circle.fill")
             .font(.system(size: 8))
-            .foregroundStyle(.red)
-            .symbolEffect(.pulse, options: .repeating)
+            .foregroundStyle(Theme.recording)
+            // Never below 60%, so it always reads as a red light.
+            .opacity(dim ? 0.6 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: dim)
+            .onAppear { if !reduceMotion { dim = true } }
             .accessibilityHidden(true)
     }
 }
@@ -490,7 +501,7 @@ private struct Waveform: View {
                 let rect = CGRect(x: CGFloat(index) * (Self.bar + Self.gap), y: (size.height - height) / 2,
                                   width: Self.bar, height: height)
                 context.opacity = Self.fade(index: index, count: levels.count)
-                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .foreground)
+                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .color(PillView.ink))
             }
         }
         .frame(width: CGFloat(levels.count) * (Self.bar + Self.gap) - Self.gap, height: 16)
@@ -515,7 +526,7 @@ private struct Waveform: View {
 /// Murmur's own 13 bars, a ripple running through them while it works. Still with Reduce Motion.
 private struct ThinkingBars: View {
     var body: some View {
-        BrandBars(height: 16, fill: .foreground, animating: true)
+        BrandBars(height: 16, fill: .color(PillView.ink), animating: true)
             .foregroundStyle(.primary)
     }
 }
@@ -539,6 +550,8 @@ private struct ModeTag: View {
         case .clean, .compose, .edit:
             Text(mode.title)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)

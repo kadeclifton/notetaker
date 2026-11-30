@@ -42,6 +42,12 @@ are on the [releases page](https://github.com/kadeclifton/notetaker/releases).
   the system gray, which can fall to 3:1.
 - **A big Library opens at once.** It reads your files in the background and shows Loading… instead
   of an empty list meanwhile.
+- **Polished from a review of every screen.** The pill is the same dark capsule on every macOS,
+  and its waveform shows on macOS 26 too. The stop-notes banner's buttons no longer cut off, the
+  panel's footer stays in reach on short screens, and its two tiles match. Settings pages share one
+  header, Snippets has labeled columns, About groups updates. Setup keeps the model choice in its
+  step and shows commands as code. The Library titles emails by their subject, and Live
+  Transcript's pin is easier to see.
 - **Fits any size.** The panel scrolls on a short screen, Compose's styles scroll sideways in a
   narrow window, and Settings' numbers stack when the window is small. VoiceOver announces the
   call banner, which never takes focus.

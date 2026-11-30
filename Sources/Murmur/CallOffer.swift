@@ -259,6 +259,11 @@ struct CallOfferView: View {
                             .foregroundStyle(Theme.secondaryText)
                             .padding(.top, 2)
                     }
+                    Button(content.never, action: neverAction)
+                        .buttonStyle(.link)
+                        .themeFont(.caption)
+                        .tint(Theme.accentText)
+                        .padding(.top, Theme.Space.xxs)
                 }
                 Spacer(minLength: 0)
                 Button(action: later) {
@@ -270,18 +275,15 @@ struct CallOfferView: View {
                 .help("Close")
                 .accessibilityLabel("Close")
             }
+            // The two real choices get the whole row, at their full width.
             HStack(spacing: Theme.Space.s) {
-                Button(content.never, action: neverAction)
-                    .buttonStyle(.borderless)
-                    .themeFont(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-                Spacer()
+                Spacer(minLength: 0)
                 Button(content.secondary, action: later)
-                    .controlSize(.regular)
+                    .fixedSize()
                 Button(content.primary, action: accept)
                     .buttonStyle(.borderedProminent)
                     .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
-                    .controlSize(.regular)
+                    .fixedSize()
             }
             .padding(.leading, 36 + Theme.Space.m)
         }
@@ -315,7 +317,7 @@ private struct CallOfferIcon: View {
                 Circle()
                     .fill(Theme.gradient)
                     .frame(width: 18, height: 18)
-                    .overlay { BrandBars(height: 7, fill: .foreground).foregroundStyle(.white) }
+                    .overlay { BrandBars(height: 7, fill: .color(.white)) }
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
                     .offset(x: 4, y: 4)
             }

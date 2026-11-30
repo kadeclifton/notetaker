@@ -241,7 +241,7 @@ final class DictationController {
             cleanupOllamaModel = Self.ollamaModel(of: pipeline.cleaner)
         } catch {
             transcriberName = "not ready"
-            cleanerName = "–"
+            cleanerName = "not ready (speech isn't set up yet)"
             pipelineProblem = "\(error)"
         }
         do {

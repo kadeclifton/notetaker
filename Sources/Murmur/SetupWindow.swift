@@ -212,8 +212,8 @@ struct SetupView: View {
                     }
                 } else {
                     step(done: model.whisperInstalled, title: "Install whisper.cpp",
-                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs  "
-                            + Homebrew.whisperCommand + "  (a minute or two). This step ticks itself when it's done.") {
+                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs `"
+                            + Homebrew.whisperCommand + "` (a minute or two). This step ticks itself when it's done.") {
                         Button("Install in Terminal") { actions.installInTerminal(homebrewInstalled: true) }
                         Button("Copy Command") { actions.copyInstallCommand(homebrewInstalled: true) }
                     }
@@ -269,7 +269,7 @@ struct SetupView: View {
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text("Install Ollama (brew install ollama, then ollama serve) and run  ollama pull qwen3:4b  for cleanup and  ollama pull \(LocalLLM.suggestedComposeModel())  for compose. On an 8 GB Mac, qwen3:4b alone.")
+                    Text(Self.markdown("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, `qwen3:4b` alone."))
                         .captionStyle()
                 }
             }
@@ -320,47 +320,62 @@ struct SetupView: View {
     }
 
     @ViewBuilder
+    /// The choice of model sits inside its step's card, so it reads as part of that step.
     private var modelStep: some View {
-        step(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
-             detail: model.modelInstalled
-                ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
-                : "Stays on this Mac. Nothing you say is uploaded.") {
-            EmptyView()
-        }
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $choice) {
-                ForEach(WhisperModelOption.catalog) { option in
-                    Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                         + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+        stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
+                 detail: model.modelInstalled
+                    ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
+                    : "Stays on this Mac. Nothing you say is uploaded.",
+                 buttons: { EmptyView() }) {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                Picker("Speech model", selection: $choice) {
+                    ForEach(WhisperModelOption.catalog) { option in
+                        Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
+                             + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                    }
                 }
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            .disabled(downloader.isDownloading)
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                .disabled(downloader.isDownloading)
 
-            switch downloader.state {
-            case let .downloading(option, progress):
-                HStack {
-                    ProgressView(value: progress)
-                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
-                    Button("Cancel") { actions.cancelDownload() }
+                switch downloader.state {
+                case let .downloading(option, progress):
+                    HStack {
+                        ProgressView(value: progress)
+                        Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
+                        Button("Cancel") { actions.cancelDownload() }
+                    }
+                case let .failed(message):
+                    InlineMessage(kind: .error, text: message)
+                    Button("Try Again") { actions.download(choice) }
+                case .idle:
+                    Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
+                        actions.download(choice)
+                    }
+                    .disabled(model.modelInstalled && choice == model.currentModel)
                 }
-            case let .failed(message):
-                InlineMessage(kind: .error, text: message)
-                Button("Try Again") { actions.download(choice) }
-            case .idle:
-                Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
-                    actions.download(choice)
-                }
-                .disabled(model.modelInstalled && choice == model.currentModel)
             }
+            .controlSize(.small)
+            .padding(.top, Theme.Space.xs)
         }
-        .padding(.leading, 30)
     }
 
     /// A step as a card: a green check once done, a ring until then, with the buttons that do it.
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
+        stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
+    }
+
+    /// Text with `code` set in the monospaced font, for commands.
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    /// A step as a card; `extra` shows inside it whether or not the step is done.
+    private func stepCard<Buttons: View, Extra: View>(done: Bool, title: String, detail: String,
+                                                      @ViewBuilder buttons: () -> Buttons,
+                                                      @ViewBuilder extra: () -> Extra) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
@@ -369,10 +384,11 @@ struct SetupView: View {
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).themeFont(.headline)
-                Text(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
+                Text(Self.markdown(detail)).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
+                extra()
             }
             Spacer(minLength: 0)
         }

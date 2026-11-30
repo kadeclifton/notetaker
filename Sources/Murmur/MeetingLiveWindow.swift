@@ -187,9 +187,9 @@ private struct MeetingHeader: View {
         HStack(spacing: 12) {
             state
             Spacer(minLength: 8)
-            Toggle(isOn: $model.pinned) { Image(systemName: model.pinned ? "pin.fill" : "pin") }
+            Toggle(isOn: $model.pinned) { Label("Keep on Top", systemImage: model.pinned ? "pin.fill" : "pin").labelStyle(.iconOnly) }
                 .toggleStyle(.button)
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
                 .help(model.pinned ? "Stop keeping this window on top" : "Keep this window on top, beside the call")
                 .accessibilityLabel("Keep on top")
             if model.summary != nil { CopyButton(title: "Copy Summary", text: model.summary) }

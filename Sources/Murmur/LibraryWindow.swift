@@ -191,7 +191,7 @@ struct LibraryView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                SearchField(text: $model.query, prompt: model.section == .meetings ? "Search meetings" : "Search writing")
+                SearchField(text: $model.query, prompt: model.section == .meetings ? "Search meetings" : "Search Compose")
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -221,6 +221,8 @@ struct LibraryView: View {
         .overlay {
             if model.isLoading && model.entries.isEmpty {
                 LoadingState()
+            } else if model.entries.isEmpty {
+                Text("No pieces yet").captionStyle()
             } else if model.filtered.isEmpty, !model.query.isEmpty {
                 ContentUnavailableView.search(text: model.query)
             }
@@ -248,6 +250,8 @@ struct LibraryView: View {
         .overlay {
             if model.isLoading && model.meetings.isEmpty {
                 LoadingState()
+            } else if model.meetings.isEmpty {
+                Text("No meeting notes yet").captionStyle()
             } else if model.filteredMeetings.isEmpty, !model.query.isEmpty {
                 ContentUnavailableView.search(text: model.query)
             }
@@ -278,7 +282,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label(model.entries.isEmpty ? "Nothing composed yet" : "Pick a piece", systemImage: "sparkles")
             } description: {
-                Text("Hold fn⌃⌥ and talk it through. Everything Compose writes is kept here, with what you said.")
+                Text("Hold your hotkey with ⌃ and ⌥ and talk it through. Everything Compose writes is kept here, with what you said.")
             } actions: {
                 Button("Open Library Folder") { model.openFolder() }
             }
@@ -296,6 +300,26 @@ struct LibraryView: View {
     static func subtitle(_ entry: LibraryEntry) -> String {
         let date = entry.created.formatted(date: .abbreviated, time: .shortened)
         return ([date, entry.style.title] + (entry.app.map { [$0] } ?? [])).joined(separator: " · ")
+    }
+
+    /// The title to show: an email's subject when it has one, else the piece's own title.
+    static func title(_ entry: LibraryEntry) -> String {
+        subject(entry.text) ?? entry.title
+    }
+
+    /// "Launch moves to the 14th" from a first line "Subject: Launch moves to the 14th".
+    static func subject(_ text: String) -> String? {
+        guard let first = text.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces),
+              first.lowercased().hasPrefix("subject:") else { return nil }
+        let subject = first.dropFirst("subject:".count).trimmingCharacters(in: .whitespaces)
+        return subject.isEmpty ? nil : subject
+    }
+
+    /// "Nov 30, 10:47 PM", with the year only when it isn't this year.
+    static func metaDate(_ date: Date) -> String {
+        Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+            ? date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            : date.formatted(date: .abbreviated, time: .shortened)
     }
 
     /// The time for today's items, the date for older ones.
@@ -323,13 +347,16 @@ private struct ComposeRow: View {
     let entry: LibraryEntry
 
     var body: some View {
+        let preview = Self.preview(entry)
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
-                Text(entry.title).fontWeight(.semibold).lineLimit(1)
+                Text(LibraryView.title(entry)).fontWeight(.semibold).lineLimit(preview.isEmpty ? 2 : 1)
                 Spacer(minLength: 4)
                 Text(LibraryView.shortDate(entry.created)).captionStyle()
             }
-            Text(Self.preview(entry)).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
+            if !preview.isEmpty {
+                Text(preview).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
+            }
             HStack(spacing: 6) {
                 StyleChip(style: entry.style)
                 if let app = entry.app { Text(app).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1) }
@@ -338,14 +365,25 @@ private struct ComposeRow: View {
         .padding(.vertical, 4)
     }
 
-    /// The writing (or what was said), as one plain line without Markdown marks.
+    /// The rest of the writing (or what was said) after the title, as one plain line without
+    /// Markdown marks: list items joined with " · ", other lines with a space. Empty when the
+    /// title already says it all.
     static func preview(_ entry: LibraryEntry) -> String {
         let source = entry.text.isEmpty ? entry.transcript : entry.text
-        return source.split(whereSeparator: \.isNewline).dropFirst(entry.text.isEmpty ? 0 : 1)
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*>• ")) }
+        var lines = source.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .replacingOccurrences(of: "**", with: "")
+        let isList = lines.contains { $0.hasPrefix("- ") || $0.hasPrefix("* ") || $0.hasPrefix("• ") }
+        if LibraryView.subject(entry.text) != nil {
+            lines.removeFirst()
+        } else if !lines.isEmpty, !entry.title.hasSuffix("…") {
+            // The title is all of the first line; don't say it twice.
+            lines.removeFirst()
+        }
+        return lines
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*>• ")).replacingOccurrences(of: "**", with: "") }
+            .filter { !$0.isEmpty }
+            .joined(separator: isList ? " · " : " ")
     }
 }
 
@@ -375,6 +413,7 @@ private struct ActionButton: View {
     var body: some View {
         Button(role: role, action: action) { Image(systemName: systemImage).frame(width: 18, height: 18) }
             .buttonStyle(.borderless)
+            .foregroundStyle(Theme.secondaryText)
             .help(title)
             .accessibilityLabel(title)
     }
@@ -428,12 +467,12 @@ private struct LibraryDetail: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(entry.title).themeFont(.title).lineLimit(2)
+                Text(LibraryView.title(entry)).themeFont(.title).lineLimit(2)
                 HStack(spacing: 10) {
                     StyleChip(style: entry.style)
-                    if let app = entry.app { Label(app, systemImage: "macwindow") }
-                    Label(entry.created.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                    if let name = entry.model { Label(name, systemImage: "cpu").lineLimit(1) }
+                    if let app = entry.app { Label(app, systemImage: "macwindow").lineLimit(1).fixedSize() }
+                    Label(LibraryView.metaDate(entry.created), systemImage: "calendar").lineLimit(1).fixedSize()
+                    if let name = entry.model { Label(name, systemImage: "cpu").lineLimit(1).truncationMode(.middle) }
                 }
                 .themeFont(.caption)
                 .foregroundStyle(Theme.secondaryText)
@@ -442,7 +481,7 @@ private struct LibraryDetail: View {
             HStack(spacing: 14) {
                 CopyButton(title: "Copy", text: draft.isEmpty ? entry.transcript : draft, iconOnly: true)
                 ShareLink(item: draft.isEmpty ? entry.transcript : draft) { Image(systemName: "square.and.arrow.up") }
-                    .buttonStyle(.borderless).help("Share")
+                    .buttonStyle(.borderless).help("Share").foregroundStyle(Theme.secondaryText)
                 ActionButton(title: "Show in Finder", systemImage: "folder") { model.reveal(entry) }
                 ActionButton(title: "Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
@@ -493,27 +532,33 @@ private struct MeetingDetail: View {
         return nil
     }
 
+    /// The title with the actions beside it, then the details across the whole width.
     private func header(details: String?) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
                 Text(meeting.title).themeFont(.pageTitle).lineLimit(2)
-                Text(details.map { MarkdownView.inline($0) } ?? AttributedString(meeting.date.formatted(date: .long, time: .shortened)))
-                    .themeFont(.callout)
-                    .foregroundStyle(Theme.secondaryText)
+                Spacer(minLength: 8)
+                actions.padding(.top, 6)
             }
-            Spacer(minLength: 8)
-            HStack(spacing: 14) {
-                CopyButton(title: "Copy Summary", text: meeting.shareableSummary, iconOnly: true, systemImage: "text.badge.checkmark")
-                CopyButton(title: "Copy All", text: meeting.markdown, iconOnly: true)
-                ShareLink(item: meeting.url) { Image(systemName: "square.and.arrow.up") }
-                    .buttonStyle(.borderless).help("Share")
-                ActionButton(title: "Open in Editor", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(meeting.url) }
-                ActionButton(title: "Show in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([meeting.url])
-                }
-            }
-            .padding(.top, 6)
+            Text(details.map { MarkdownView.inline($0) } ?? AttributedString(meeting.date.formatted(date: .long, time: .shortened)))
+                .themeFont(.callout)
+                .foregroundStyle(Theme.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 14) {
+            CopyButton(title: "Copy Summary", text: meeting.shareableSummary, iconOnly: true, systemImage: "text.badge.checkmark")
+            CopyButton(title: "Copy All", text: meeting.markdown, iconOnly: true)
+            ShareLink(item: meeting.url) { Image(systemName: "square.and.arrow.up") }
+                .buttonStyle(.borderless).help("Share")
+            ActionButton(title: "Open in Editor", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(meeting.url) }
+            ActionButton(title: "Show in Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([meeting.url])
+            }
+        }
+        .foregroundStyle(Theme.secondaryText)
     }
 }
 
@@ -528,7 +573,7 @@ struct CopyButton: View {
 
     var body: some View {
         if iconOnly {
-            button.buttonStyle(.borderless)
+            button.buttonStyle(.borderless).foregroundStyle(Theme.secondaryText)
         } else {
             button
         }

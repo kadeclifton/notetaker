@@ -129,8 +129,9 @@ private struct HowToRow: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.accent.opacity(0.14)))
-                .frame(minWidth: 140, alignment: .leading)
+                .frame(minWidth: 128, alignment: .leading)
             Text(text).themeFont(.callout).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
     }

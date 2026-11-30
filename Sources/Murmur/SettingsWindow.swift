@@ -40,6 +40,8 @@ final class SettingsWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // The sidebar's search field would otherwise take focus by itself and look active.
+        window?.makeFirstResponder(nil)
     }
 
     /// Something changed (settings reloaded, a download finished): redraw if open.
@@ -156,8 +158,10 @@ private struct PageHeader: View {
 
     var body: some View {
         VStack(spacing: Theme.Space.xs + 2) {
+            // The same size on every page, so nothing below jumps when you switch.
             if tab == .about {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44).padding(-2)
+                    .accessibilityHidden(true)
             } else {
                 SettingsIcon(tab: tab, size: 40)
             }
@@ -166,7 +170,7 @@ private struct PageHeader: View {
                 .themeFont(.callout)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2, reservesSpace: true)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, Theme.Space.xs)
@@ -408,7 +412,7 @@ private struct GeneralTab: View {
                             .themeFont(.keyLarge)
                             .padding(.horizontal, 10).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 6)
-                                .fill(Theme.accent.opacity(model.recordingHotkey ? 0.28 : 0.14)))
+                                .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
                         if model.recordingHotkey {
                             Button("Cancel") { model.cancelHotkeyRecording() }
                         } else {
@@ -633,7 +637,7 @@ private struct StatsSection: View {
                 HStack(alignment: .bottom, spacing: Theme.Space.m) {
                     tiles(today: today, week: week, quarter: quarter)
                     Spacer(minLength: Theme.Space.xs)
-                    WeekBars(week: days, height: 40)
+                    if days.contains(where: { $0 > 0 }) { WeekBars(week: days, height: 40) }
                 }
                 HStack(alignment: .bottom, spacing: Theme.Space.m) {
                     tiles(today: today, week: week, quarter: quarter)
@@ -645,10 +649,10 @@ private struct StatsSection: View {
             }
             .padding(.vertical, Theme.Space.xs)
             HStack {
-                Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute. Counted on this Mac only.")
+                Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute, on this Mac only.")
                     .captionStyle()
-                Spacer()
-                Button("Reset") { confirmReset = true }.controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Reset") { confirmReset = true }.controlSize(.small).fixedSize()
             }
         }
         .confirmationDialog("Reset your dictation stats?", isPresented: $confirmReset) {
@@ -705,7 +709,7 @@ private struct ShortcutField: View {
                     .themeFont(.keyLarge)
                     .foregroundStyle(name == nil && !listening ? Theme.secondaryText : Color.primary)
                     .padding(.horizontal, 10).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.accent.opacity(listening ? 0.28 : 0.14)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
                     Button("Cancel") { model.cancelHotkeyRecording() }
                 } else {
@@ -814,50 +818,74 @@ private struct SnippetsTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PageHeader(tab: .snippets)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quinary))
-            Text("Say the phrase on its own, and the text is inserted instead. Say \u{201C}scratch that\u{201D} on its own to undo the last dictation.")
-                .themeFont(.callout).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
-            if model.snippets.isEmpty {
-                Text("No snippets yet. Try \u{201C}my email\u{201D} → your address, or \u{201C}sign off\u{201D} → your signature.")
-                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
-                    .frame(maxWidth: .infinity, minHeight: 80)
-            }
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach($model.snippets) { $draft in
-                        HStack(alignment: .top) {
-                            TextField("When I say…", text: $draft.say)
-                                .frame(width: 150)
-                                .accessibilityLabel("Phrase to say")
-                            TextEditor(text: $draft.insert)
-                                .accessibilityLabel("Text to insert")
-                                .themeFont(.body)
-                                .frame(height: 54)
-                                .scrollContentBackground(.hidden)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
-                            Button { model.removeSnippet(draft.id) } label: { Image(systemName: "minus.circle") }
-                                .accessibilityLabel(draft.say.isEmpty ? "Remove snippet" : "Remove snippet \(draft.say)")
-                                .buttonStyle(.borderless)
+        Form {
+            Section { PageHeader(tab: .snippets) }
+            Section {
+                Text("Say the phrase on its own, and the text is inserted instead. Say \u{201C}scratch that\u{201D} on its own to undo the last dictation.")
+                    .captionStyle()
+                if model.snippets.isEmpty {
+                    InlineEmptyState(symbol: "text.badge.plus",
+                                     text: "No snippets yet. Try \u{201C}my email\u{201D} → your address, or \u{201C}sign off\u{201D} → your signature.")
+                } else {
+                    HStack(spacing: Theme.Space.m) {
+                        Text("When you say").frame(width: 150, alignment: .leading)
+                        Text("Murmur types")
+                        Spacer()
+                    }
+                    .themeFont(.captionStrong)
+                    .foregroundStyle(Theme.secondaryText)
+                    .accessibilityHidden(true)
+                }
+                ForEach($model.snippets) { $draft in
+                    HStack(alignment: .center, spacing: Theme.Space.m) {
+                        TextField("my email", text: $draft.say)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .frame(width: 150)
+                            .accessibilityLabel("Phrase to say")
+                        TextEditor(text: $draft.insert)
+                            .themeFont(.body)
+                            .scrollContentBackground(.hidden)
+                            .scrollIndicators(.never)
+                            .padding(.horizontal, Theme.Space.xs)
+                            .padding(.vertical, Theme.Space.xxs)
+                            .frame(height: 48)
+                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .strokeBorder(Theme.stroke, lineWidth: 1))
+                            .accessibilityLabel("Text to insert")
+                        Button { model.removeSnippet(draft.id) } label: {
+                            Image(systemName: "minus.circle.fill").font(.system(size: 15))
+                                .foregroundStyle(Theme.secondaryText)
                         }
+                        .buttonStyle(.borderless)
+                        .help("Remove this snippet")
+                        .accessibilityLabel(draft.say.isEmpty ? "Remove snippet" : "Remove snippet \(draft.say)")
                     }
                 }
-            }
-            HStack {
-                Button("Add Snippet") { model.snippets.append(SnippetDraft(Snippet(say: "", insert: ""))) }
-                Spacer()
-                if let problem = model.snippetProblem {
-                    InlineMessage(kind: .error, text: problem)
-                } else if model.snippetsChanged {
-                    Text("Not saved yet").captionStyle()
+                Button { model.snippets.append(SnippetDraft(Snippet(say: "", insert: ""))) } label: {
+                    Label("Add Snippet", systemImage: "plus")
                 }
-                Button("Save") { model.saveSnippets() }
-                    .keyboardShortcut("s")
-                    .disabled(!model.snippetsChanged || model.snippetProblem != nil)
+            }
+            Section {
+                HStack {
+                    if let problem = model.snippetProblem {
+                        InlineMessage(kind: .error, text: problem)
+                    } else if model.snippetsChanged {
+                        Text("Not saved yet").captionStyle()
+                    } else {
+                        Text("Saved").captionStyle()
+                    }
+                    Spacer()
+                    Button("Save") { model.saveSnippets() }
+                        .keyboardShortcut("s")
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.snippetsChanged || model.snippetProblem != nil)
+                }
             }
         }
-        .padding(20)
+        .formStyle(.grouped)
     }
 }
 
@@ -911,32 +939,6 @@ private struct AboutTab: View {
             Section { PageHeader(tab: .about) }
             Section {
                 LabeledContent("Version", value: c.updater.currentVersion)
-                HStack(spacing: 16) {
-                    Link("Privacy", destination: URL(string: "https://github.com/kadeclifton/notetaker/blob/main/PRIVACY.md")!)
-                    Link("Report a Problem", destination: URL(string: "https://github.com/kadeclifton/notetaker/issues/new/choose")!)
-                }
-                .themeFont(.callout)
-                HStack {
-                    Button("Check for Updates") { Task { await c.updater.check(userInitiated: true); model.refresh() } }
-                        .disabled(c.updater.state == .checking)
-                    if c.updater.state == .checking {
-                        ProgressView().controlSize(.small)
-                        Text("Checking…").captionStyle()
-                    }
-                    if let release = c.updater.available {
-                        Button(c.updater.isReady ? "Restart to Update (\(release.tag))" : "Update to \(release.tag)") { c.updater.install(release) }
-                    }
-                }
-                if let release = c.updater.available, !release.highlights.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("What's new in \(release.tag)").themeFont(.captionStrong)
-                        ForEach(release.highlights, id: \.self) { Text("• " + $0).themeFont(.caption) }
-                        Button("Full Release Notes…") { c.updater.openReleasePage() }
-                            .buttonStyle(.link).themeFont(.caption)
-                    }
-                }
-                if case .upToDate = c.updater.state { InlineMessage(kind: .success, text: "You have the latest version.") }
-                if case let .failed(message) = c.updater.state { InlineMessage(kind: .error, text: message) }
                 Picker("Updates", selection: Binding(get: { c.config.updates.betaUpdates }, set: { beta in
                     c.editSettings("updates", "betaUpdates", json: beta ? "true" : "false") { $0.updates.betaUpdates == beta }
                 })) {
@@ -948,12 +950,33 @@ private struct AboutTab: View {
                      ? "Beta: new versions arrive first, before everyone else. They may have rough edges."
                      : "Release: tested versions only. Switch to Beta to try new ones early.")
                     .captionStyle()
+                HStack {
+                    Button("Check for Updates") { Task { await c.updater.check(userInitiated: true); model.refresh() } }
+                        .disabled(c.updater.state == .checking)
+                    if c.updater.state == .checking {
+                        ProgressView().controlSize(.small)
+                        Text("Checking…").captionStyle()
+                    }
+                    if let release = c.updater.available {
+                        Button(c.updater.isReady ? "Restart to Update (\(release.tag))" : "Update to \(release.tag)") { c.updater.install(release) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                if case .upToDate = c.updater.state { InlineMessage(kind: .success, text: "You have the latest version.") }
+                if case let .failed(message) = c.updater.state { InlineMessage(kind: .error, text: message) }
+                if let release = c.updater.available, !release.highlights.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("What's new in \(release.tag)").themeFont(.captionStrong)
+                        ForEach(release.highlights, id: \.self) { Text("• " + $0).themeFont(.caption) }
+                        Button("Full Release Notes…") { c.updater.openReleasePage() }
+                            .buttonStyle(.link).themeFont(.caption).tint(Theme.accentText)
+                    }
+                }
             }
             Section {
-                HStack {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Button("Copy Diagnostics") { c.copyDiagnostics() }
-                    Text("Settings and status for a bug report. Nothing you dictated, no API keys.")
-                        .captionStyle()
+                    Text("Settings and status for a bug report. Nothing you dictated, no API keys.").captionStyle()
                 }
                 HStack {
                     Button("How to Use Murmur…") { c.showHowTo() }
@@ -973,12 +996,18 @@ private struct AboutTab: View {
                 if let failure = c.lastFailure {
                     Text("Last issue: " + failure).captionStyle().textSelection(.enabled)
                 }
+                HStack(spacing: Theme.Space.l) {
+                    Link("Privacy", destination: URL(string: "https://github.com/kadeclifton/notetaker/blob/main/PRIVACY.md")!)
+                    Link("Report a Problem", destination: URL(string: "https://github.com/kadeclifton/notetaker/issues/new/choose")!)
+                }
+                .themeFont(.callout)
+                .tint(Theme.accentText)
             }
             Section {
-                HStack {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Button("Remove Murmur…", role: .destructive) { confirmRemove = true }
-                    Text("Deletes Murmur, its settings, API keys, speech models and permissions.")
-                        .captionStyle()
+                        .foregroundStyle(Theme.errorText)
+                    Text("Deletes Murmur, its settings, API keys, speech models and permissions.").captionStyle()
                 }
             }
         }
