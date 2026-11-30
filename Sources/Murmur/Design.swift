@@ -330,7 +330,10 @@ struct InlineMessage: View {
 
     var body: some View {
         Label {
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            // Messages may carry `code` (a command to run): shown in the monospaced font.
+            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                 ?? AttributedString(text))
+                .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: symbol)
         }

@@ -301,7 +301,8 @@ private struct TextSizeRoot: ViewModifier {
         content
             .environment(\.textScale, size.scale)
             .font(ThemeFont.body.font(scale: size.scale))
-            .controlSize(size == .larger ? .large : .regular)
+            // Buttons and fields grow too (on macOS 26 their labels follow the control size, not the font).
+            .controlSize(size == .larger ? .extraLarge : size == .large ? .large : .regular)
     }
 }
 

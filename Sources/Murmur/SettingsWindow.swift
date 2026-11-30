@@ -414,10 +414,10 @@ private struct GeneralTab: View {
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
                         if model.recordingHotkey {
-                            Button("Cancel") { model.cancelHotkeyRecording() }
+                            Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
                         } else {
-                            Button("Change…") { model.startHotkeyRecording() }
-                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") } }
+                            Button("Change…") { model.startHotkeyRecording() }.themeFont(.body)
+                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") }.themeFont(.body) }
                         }
                     }
                 }
@@ -711,10 +711,10 @@ private struct ShortcutField: View {
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
-                    Button("Cancel") { model.cancelHotkeyRecording() }
+                    Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
                 } else {
-                    Button("Change…") { model.startRecording(target) }
-                    if name != nil { Button("Turn Off") { model.clearShortcut(target) } }
+                    Button("Change…") { model.startRecording(target) }.themeFont(.body)
+                    if name != nil { Button("Turn Off") { model.clearShortcut(target) }.themeFont(.body) }
                 }
             }
         }
@@ -839,9 +839,15 @@ private struct SnippetsTab: View {
                 ForEach($model.snippets) { $draft in
                     HStack(alignment: .center, spacing: Theme.Space.m) {
                         TextField("my email", text: $draft.say)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
                             .labelsHidden()
-                            .frame(width: 150)
+                            .padding(.horizontal, Theme.Space.s - 2)
+                            .padding(.top, Theme.Space.xs + 2)
+                            .frame(width: 150, height: 48, alignment: .topLeading)
+                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .strokeBorder(Theme.stroke, lineWidth: 1))
                             .accessibilityLabel("Phrase to say")
                         TextEditor(text: $draft.insert)
                             .themeFont(.body)
@@ -1006,6 +1012,7 @@ private struct AboutTab: View {
             Section {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Button("Remove Murmur…", role: .destructive) { confirmRemove = true }
+                        .tint(Theme.errorText)
                         .foregroundStyle(Theme.errorText)
                     Text("Deletes Murmur, its settings, API keys, speech models and permissions.").captionStyle()
                 }

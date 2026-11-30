@@ -122,6 +122,8 @@ final class MenuModel: ObservableObject {
     @Published var state = MenuState()
     /// The item the arrow keys are on, like a menu's highlighted item; nil until an arrow is pressed.
     @Published var highlighted: MenuItemID?
+    /// The screen is too short for the whole panel: the middle scrolls above the pinned footer.
+    @Published var scrollsBody = false
 }
 
 /// The panel under the menu bar icon, laid out like Control Center: Murmur's state, the two things
@@ -150,6 +152,7 @@ struct MenuPanelView: View {
             } else {
                 sections
             }
+            if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
             Divider().padding(.horizontal, -4)
             MenuFooter(state: state, actions: actions)
         }
@@ -170,7 +173,6 @@ struct MenuPanelView: View {
             // During a meeting the meeting matters more than the key reminders.
             if state.enabled && !state.hints.isEmpty && !recording { HintsGrid(hints: state.hints) }
             RecentList(state: state, actions: actions, limit: state.update == .none ? 3 : 2)
-            if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
         }
     }
 
@@ -712,19 +714,36 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The panel's natural size for the current state and text size, measured on its own: the
+    /// window's fittingSize would report the smallest size SwiftUI allows, not the size it wants.
+    private func naturalSize() -> NSSize {
+        let measure = NSHostingView(rootView: MenuPanelView(state: model.state, actions: MenuActions()).followsTextSize())
+        return measure.fittingSize
+    }
+
+    /// Fits the window to the content, up to the screen's height; past that, the middle scrolls.
+    private func fittedSize(on screen: NSRect?) -> NSSize {
+        var size = naturalSize()
+        let room = (screen?.height ?? .greatestFiniteMagnitude) - 16
+        model.scrollsBody = size.height > room
+        size.height = min(size.height, room)
+        return size
+    }
+
     func open(under button: NSStatusBarButton?) {
         model.highlighted = nil
-        var size = hosting.fittingSize
+        var size = NSSize.zero
         var origin = NSPoint(x: 0, y: 0)
         if let button, let buttonWindow = button.window {
             let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
             let screen = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? anchor
-            size.height = min(size.height, screen.height - 16)
+            size = fittedSize(on: screen)
             origin.x = min(max(anchor.minX, screen.minX + 8), screen.maxX - size.width - 8)
             origin.y = anchor.minY - 5 - size.height
-        } else if let screen = NSScreen.main?.visibleFrame {
-            size.height = min(size.height, screen.height - 16)
-            origin = NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 8)
+        } else {
+            let screen = NSScreen.main?.visibleFrame
+            size = fittedSize(on: screen)
+            if let screen { origin = NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 8) }
         }
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -749,8 +768,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         // Next turn of the run loop, once SwiftUI has laid out the new state.
         Task { @MainActor [weak self] in
             guard let self, self.isOpen else { return }
-            var size = self.hosting.fittingSize
-            if let screen = self.panel.screen?.visibleFrame { size.height = min(size.height, screen.height - 16) }
+            let size = self.fittedSize(on: self.panel.screen?.visibleFrame)
             let frame = self.panel.frame
             guard size != frame.size else { return }
             self.panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height),
@@ -780,10 +798,7 @@ struct MenuPanelRoot: View {
 
     var body: some View {
         // On a short screen the window is capped: the panel scrolls above a footer that stays put.
-        ViewThatFits(in: .vertical) {
-            MenuPanelView(state: model.state, actions: actions)
-            MenuPanelView(state: model.state, actions: actions, scrollsBody: true)
-        }
+        MenuPanelView(state: model.state, actions: actions, scrollsBody: model.scrollsBody)
         .panelSurface()
         .followsTextSize()
         .environment(\.menuHighlight, model.highlighted)

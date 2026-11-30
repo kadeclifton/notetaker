@@ -30,6 +30,8 @@ final class LibraryWindowController {
         // Murmur has no Dock icon; bring the window forward explicitly.
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // The search field would otherwise take focus by itself and look active.
+        window?.makeFirstResponder(nil)
     }
 
     /// Picks up a piece Compose just saved, if the window is open.
@@ -42,6 +44,14 @@ final class LibraryWindowController {
 enum LibrarySection: String, CaseIterable {
     case compose = "Compose"
     case meetings = "Meetings"
+
+    /// "Writing", as in Settings → Writing: what Compose wrote.
+    var title: String {
+        switch self {
+        case .compose: return "Writing"
+        case .meetings: return "Meetings"
+        }
+    }
 }
 
 @MainActor
@@ -187,11 +197,11 @@ struct LibraryView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 Picker("Show", selection: $model.section) {
-                    ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(LibrarySection.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                SearchField(text: $model.query, prompt: model.section == .meetings ? "Search meetings" : "Search Compose")
+                SearchField(text: $model.query, prompt: model.section == .meetings ? "Search meetings" : "Search writing")
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -282,7 +292,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label(model.entries.isEmpty ? "Nothing composed yet" : "Pick a piece", systemImage: "sparkles")
             } description: {
-                Text("Hold your hotkey with ⌃ and ⌥ and talk it through. Everything Compose writes is kept here, with what you said.")
+                Text("Hold your hotkey with ⌃⌥ and talk it through. Everything Compose writes is kept here.")
             } actions: {
                 Button("Open Library Folder") { model.openFolder() }
             }
