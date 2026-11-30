@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// The settings people change most, without editing the settings file.
 @MainActor
@@ -86,7 +87,7 @@ enum SettingsTab: String, CaseIterable {
         switch self {
         case .general: return .gray
         case .speech: return .red
-        case .writing: return .purple
+        case .writing: return Theme.violet
         case .snippets: return .blue
         case .meetings: return .green
         case .about: return .indigo
@@ -183,8 +184,13 @@ final class SettingsModel: ObservableObject {
     /// What the settings file had when `snippets` was last loaded.
     private var loadedSnippets: [Snippet] = []
     var snippetsChanged: Bool { snippets.map(\.snippet) != loadedSnippets }
-    @Published private(set) var recordingHotkey = false
+    /// Which key Settings is listening for, if any: the hotkey or one of the two shortcuts.
+    enum ShortcutTarget: Equatable { case hotkey, pasteLast, meeting }
+    @Published private(set) var recording: ShortcutTarget?
+    var recordingHotkey: Bool { recording == .hotkey }
     @Published private(set) var hotkeyMessage: String?
+    /// What to say under a shortcut while it is recorded, or why a key cannot be used.
+    @Published private(set) var shortcutMessage: String?
     private var monitor: Any?
     private var pendingModifier: UInt16?
     private var sawKeyWithModifier = false
@@ -222,17 +228,27 @@ final class SettingsModel: ObservableObject {
         saveSnippets()
     }
 
-    // MARK: Hotkey picker
+    // MARK: Hotkey and shortcut pickers
 
     func startHotkeyRecording() {
-        guard !recordingHotkey else { return }
-        recordingHotkey = true
-        hotkeyMessage = "Press the key (or shortcut) to use. Esc cancels."
+        startRecording(.hotkey)
+    }
+
+    /// Listens for the next key: every key goes to the picker, not the window, until one is chosen or Esc.
+    func startRecording(_ target: ShortcutTarget) {
+        if recording != nil { cancelHotkeyRecording() }
+        recording = target
         pendingModifier = nil
         sawKeyWithModifier = false
-        controller.pauseHotkey()
+        if target == .hotkey {
+            hotkeyMessage = "Press the key (or shortcut) to use. Esc cancels."
+            controller.pauseHotkey()
+        } else {
+            shortcutMessage = "Press the new shortcut, with ⌃, ⌥ or ⌘. Esc cancels."
+            controller.pauseShortcuts()
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
-            // Local monitors run on the main thread. Every key goes to the picker, not the window.
+            // Local monitors run on the main thread.
             let type = event.type
             let keyCode = event.keyCode
             let flags = UInt64(event.modifierFlags.rawValue)
@@ -242,21 +258,34 @@ final class SettingsModel: ObservableObject {
     }
 
     func cancelHotkeyRecording() {
-        guard recordingHotkey else { return }
+        guard let target = recording else { return }
         finishRecording()
         hotkeyMessage = nil
-        controller.resumeHotkey()
+        shortcutMessage = nil
+        if target == .hotkey { controller.resumeHotkey() } else { controller.resumeShortcuts() }
+    }
+
+    /// Turns a shortcut off.
+    func clearShortcut(_ target: ShortcutTarget) {
+        if recording != nil { cancelHotkeyRecording() }
+        switch target {
+        case .pasteLast: controller.setPasteLastShortcut("")
+        case .meeting: controller.setMeetingShortcut("")
+        case .hotkey: return
+        }
+        refresh()
     }
 
     private func finishRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        recordingHotkey = false
+        recording = nil
     }
 
-    /// A modifier pressed and released alone picks that modifier; any key pressed picks a shortcut.
+    /// The hotkey: a modifier pressed and released alone picks that modifier; any key picks a
+    /// shortcut. The other shortcuts need ⌃, ⌥ or ⌘ with a key.
     private func handle(type: NSEvent.EventType, keyCode: UInt16, flags: UInt64) {
-        guard recordingHotkey else { return }
+        guard let target = recording else { return }
         if type == .keyDown {
             if keyCode == 53 {
                 cancelHotkeyRecording()
@@ -265,15 +294,23 @@ final class SettingsModel: ObservableObject {
             pendingModifier = nil
             sawKeyWithModifier = true
             let modifiers = ShortcutModifiers(eventFlags: flags)
+            if target != .hotkey, modifiers.isDisjoint(with: [.control, .option, .command]) {
+                shortcutMessage = "Add ⌃, ⌥ or ⌘, so the key still types normally everywhere else."
+                return
+            }
             guard let name = HotkeySpec.configName(keyCode: Int64(keyCode), modifiers: modifiers, modifierOnly: false) else {
-                hotkeyMessage = "That key can't be the hotkey. Add ⌃, ⌥ or ⌘, or pick a modifier or F-key."
+                if target == .hotkey {
+                    hotkeyMessage = "That key can't be the hotkey. Add ⌃, ⌥ or ⌘, or pick a modifier or F-key."
+                } else {
+                    shortcutMessage = "That key can't be used. Try another."
+                }
                 return
             }
             choose(name)
             return
         }
-        // flagsChanged: which modifier moved, and is it now down?
-        guard let key = ModifierKey.allCases.first(where: { $0.keyCode == Int64(keyCode) }) else { return }
+        // flagsChanged: only the hotkey can be a modifier on its own.
+        guard target == .hotkey, let key = ModifierKey.allCases.first(where: { $0.keyCode == Int64(keyCode) }) else { return }
         if key.isDown(flags: flags) {
             pendingModifier = keyCode
             sawKeyWithModifier = false
@@ -284,9 +321,15 @@ final class SettingsModel: ObservableObject {
     }
 
     private func choose(_ name: String) {
+        guard let target = recording else { return }
         finishRecording()
         hotkeyMessage = nil
-        controller.setHotkey(name)
+        shortcutMessage = nil
+        switch target {
+        case .hotkey: controller.setHotkey(name)
+        case .pasteLast: controller.setPasteLastShortcut(name)
+        case .meeting: controller.setMeetingShortcut(name)
+        }
         refresh()
     }
 }
@@ -325,6 +368,7 @@ private struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(minWidth: SettingsWindowController.minSize.width, minHeight: SettingsWindowController.minSize.height)
+        .tint(Theme.accent)
         // Searching jumps to the first page that has it, unless the open page does.
         .onChange(of: query) { _, _ in
             if let first = matches.first, !matches.contains(model.tab) { model.tab = first }
@@ -360,7 +404,7 @@ private struct GeneralTab: View {
                             .font(.system(.body, design: .rounded).weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 6)
-                                .fill(model.recordingHotkey ? Color.accentColor.opacity(0.25) : Color.purple.opacity(0.12)))
+                                .fill(Theme.accent.opacity(model.recordingHotkey ? 0.28 : 0.14)))
                         if model.recordingHotkey {
                             Button("Cancel") { model.cancelHotkeyRecording() }
                         } else {
@@ -385,11 +429,8 @@ private struct GeneralTab: View {
                 }
             }
             Section {
-                LabeledContent("Paste last again") {
-                    Text(c.pasteLastShortcutName ?? "off").font(.system(.body, design: .rounded).weight(.semibold))
-                }
-                Text("Types your last dictation again, wherever you are. Change it with insertion.pasteLastShortcut in the settings file.")
-                    .font(.caption).foregroundStyle(.secondary)
+                ShortcutField(title: "Paste last again", name: c.pasteLastShortcutName, target: .pasteLast, model: model,
+                              note: "Types your last dictation again, wherever you are.")
             }
             StatsSection(controller: c)
             Section {
@@ -564,11 +605,19 @@ private struct StatsSection: View {
     @State private var confirmReset = false
 
     var body: some View {
+        let today = controller.stats.summary(lastDays: 1)
         let week = controller.stats.summary(lastDays: 7)
         let quarter = controller.stats.summary(lastDays: UsageStats.keepDays)
+        let days = WidgetSnapshot.make(stats: controller.stats, lastMeeting: nil, meetingStarted: nil, hotkey: "").week.map(\.words)
         Section("Your dictation") {
-            LabeledContent("This week", value: Self.describe(week))
-            LabeledContent("Last 90 days", value: Self.describe(quarter))
+            HStack(alignment: .bottom, spacing: 10) {
+                StatTile(value: today.words.formatted(), label: "words today")
+                StatTile(value: week.words.formatted(), label: "this week")
+                StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
+                Spacer(minLength: 4)
+                WeekBars(week: days, height: 40)
+            }
+            .padding(.vertical, 4)
             HStack {
                 Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute. Counted on this Mac only.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -581,12 +630,60 @@ private struct StatsSection: View {
         }
     }
 
-    static func describe(_ summary: UsageStats.Summary) -> String {
-        guard summary.words > 0 else { return "nothing yet" }
-        let words = summary.words.formatted()
-        let minutes = Int(summary.minutesSaved.rounded())
-        let saved = minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-        return "\(words) words · about \(saved) saved"
+    /// "45 min", "3 h 20 min".
+    static func saved(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        return total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min"
+    }
+}
+
+private struct StatTile: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 84, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A shortcut you set by pressing it: its keys, Change and Turn Off.
+private struct ShortcutField: View {
+    let title: String
+    let name: String?
+    let target: SettingsModel.ShortcutTarget
+    @ObservedObject var model: SettingsModel
+    let note: String
+
+    private var listening: Bool { model.recording == target }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Text(listening ? "Press keys…" : (name ?? "Off"))
+                    .font(.system(.body, design: .rounded).weight(.semibold))
+                    .foregroundStyle(name == nil && !listening ? Color.secondary : Color.primary)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.accent.opacity(listening ? 0.28 : 0.14)))
+                if listening {
+                    Button("Cancel") { model.cancelHotkeyRecording() }
+                } else {
+                    Button("Change…") { model.startRecording(target) }
+                    if name != nil { Button("Turn Off") { model.clearShortcut(target) } }
+                }
+            }
+        }
+        Text(listening ? (model.shortcutMessage ?? note) : note)
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -756,11 +853,8 @@ private struct MeetingsTab: View {
                 LabeledContent("Summaries by", value: c.summaryName)
             }
             Section {
-                LabeledContent("Start or stop") {
-                    Text(c.meetingShortcutName ?? "off").font(.system(.body, design: .rounded).weight(.semibold))
-                }
-                Text("Starts Meeting Notes from anywhere, and stops and summarizes them. Change it with meeting.shortcut in the settings file.")
-                    .font(.caption).foregroundStyle(.secondary)
+                ShortcutField(title: "Start or stop", name: c.meetingShortcutName, target: .meeting, model: model,
+                              note: "Starts Meeting Notes from anywhere, and stops and summarizes them.")
             }
             Section {
                 HStack {

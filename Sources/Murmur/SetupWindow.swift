@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// The first-run checklist: whisper.cpp, a speech model, and the three permissions, each with a
 /// button that fixes it. Opens at launch when something is missing, and from the menu any time.
@@ -92,6 +93,13 @@ final class SetupModel: ObservableObject {
 
     var ready: Bool {
         (!usesLocalWhisper || (whisperInstalled && modelInstalled)) && microphone && accessibility && inputMonitoring
+    }
+
+    /// The steps that must be done, and how many are: for the progress bar at the top.
+    var progress: (done: Int, total: Int) {
+        var steps = [microphone, accessibility, inputMonitoring]
+        if usesLocalWhisper { steps += [whisperInstalled, modelInstalled] }
+        return (steps.filter { $0 }.count, steps.count)
     }
 }
 
@@ -187,13 +195,8 @@ struct SetupView: View {
     @State private var choice: WhisperModelOption = .recommended()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
-                    .font(.headline)
-                Text("Add ⌃ to clean it up. Add ⌃⌥ to compose: talk it through, get it back written.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            header
 
             if model.usesLocalWhisper {
                 if !model.whisperInstalled && !model.homebrewInstalled {
@@ -291,7 +294,28 @@ struct SetupView: View {
         .padding(24)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+        .tint(Theme.accent)
         .onAppear { if model.modelInstalled, let current = model.currentModel { choice = current } }
+    }
+
+    private var header: some View {
+        let progress = model.progress
+        return HStack(alignment: .center, spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").font(.title2.weight(.semibold))
+                Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 220)
+                    Text("\(progress.done) of \(progress.total) done").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
@@ -333,21 +357,28 @@ struct SetupView: View {
         .padding(.leading, 30)
     }
 
+    /// A step as a card: a green check once done, a ring until then, with the buttons that do it.
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(done ? Color.green : Color.secondary)
+                .foregroundStyle(done ? Theme.ready : Theme.accent)
                 .font(.title3)
+                .contentTransition(.symbolEffect(.replace))
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !done {
-                    HStack { buttons() }.controlSize(.small)
+                    HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
             }
+            Spacer(minLength: 0)
         }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
+        .animation(.easeOut(duration: 0.2), value: done)
     }
 }
 /// Homebrew, which provides whisper.cpp.

@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// Markdown shown as a document: headings, bullets, check boxes, quotes, and meeting transcript lines
 /// as chat bubbles. Bold, italics and links inside the text are rendered too.
@@ -69,7 +70,7 @@ private struct ListItemRow<Content: View>: View {
     }
 }
 
-/// One turn of a meeting, as in Messages: your words on the right in purple, everyone else's on the left.
+/// One turn of a meeting, as in Messages: your words on the right in Murmur's blue, everyone else's on the left.
 struct TranscriptBubble: View {
     let speaker: String
     let time: String
@@ -90,7 +91,7 @@ struct TranscriptBubble: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(bubble.fill(isMe ? AnyShapeStyle(Color.purple.opacity(0.16)) : AnyShapeStyle(.quinary)))
+                .background(bubble.fill(isMe ? AnyShapeStyle(Theme.accent.opacity(0.18)) : AnyShapeStyle(.quinary)))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 560, alignment: isMe ? .trailing : .leading)
@@ -144,10 +145,10 @@ struct StyleChip: View {
         switch style {
         case .auto: return .gray
         case .message: return .green
-        case .email: return .blue
+        case .email: return Theme.accent
         case .bullets: return .orange
         case .document: return .indigo
-        case .prompt: return .purple
+        case .prompt: return Theme.violet
         }
     }
 

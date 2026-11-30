@@ -2,31 +2,74 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
-/// The menu bar icon and its menu.
+/// The menu bar icon. A click opens Murmur's panel (MenuPanel); a right-click, a short classic menu.
 @MainActor
-final class StatusMenu: NSObject, NSMenuDelegate {
+final class StatusMenu: NSObject {
     private let controller: DictationController
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = NSMenu()
+    private lazy var panel: MenuPanelController = {
+        let panel = MenuPanelController(actions: makeActions())
+        panel.onClose = { [weak self] in self?.statusItem.button?.highlight(false) }
+        return panel
+    }()
     /// Pulses the wave while a dictation is being transcribed, cleaned up or composed.
     private var pulseTimer: Timer?
     private var pulseDim = false
+    /// While a meeting records, the clock next to the icon, once a second. Nothing ticks otherwise.
+    private var clockTimer: Timer?
 
     init(controller: DictationController) {
         self.controller = controller
         super.init()
-        menu.delegate = self
-        menu.autoenablesItems = false
-        statusItem.menu = menu
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(clicked)
+            // Opens on press, like a menu, not on release.
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        }
         updateIcon()
     }
 
+    @objc private func clicked() {
+        guard let button = statusItem.button else { return }
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true {
+            panel.close()
+            showShortMenu(button)
+            return
+        }
+        if !panel.isOpen {
+            controller.detectLocalLLM()
+            panel.model.state = makeState()
+        }
+        panel.toggle(under: button)
+        let open = panel.isOpen
+        // After AppKit's own press handling, which would undo it.
+        Task { @MainActor in button.highlight(open) }
+    }
+
+    /// Right-click: the few things people look for there.
+    private func showShortMenu(_ button: NSStatusBarButton) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let dictation = item("Dictation", action: #selector(toggleEnabled), symbol: "mic")
+        dictation.state = controller.enabled ? .on : .off
+        menu.addItem(dictation)
+        menu.addItem(.separator())
+        menu.addItem(item("Library…", action: #selector(showLibrary), symbol: "books.vertical"))
+        menu.addItem(item("Settings…", action: #selector(showSettingsWindow), key: ",", symbol: "gearshape"))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Murmur", action: #selector(quit), key: "q", symbol: "power"))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
     func updateIcon() {
-        // Murmur's own wave for its normal states; system symbols where something needs attention.
+        // Murmur's own wave for its normal states; a warning symbol when something needs attention.
         let image: NSImage?
         if controller.meeting != nil {
-            image = symbol("record.circle")
+            image = MenuBarIcon.image(.recording)
         } else if !controller.enabled {
             image = MenuBarIcon.image(.off)
         } else if controller.isRecording {
@@ -39,13 +82,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             image = MenuBarIcon.image(.idle)
         }
         updatePulse()
-        // While a meeting records, the menu bar shows how long it has been going.
-        statusItem.button?.title = controller.meeting.map { " " + MeetingTranscript.clock($0.elapsed) } ?? ""
+        updateClock()
         statusItem.button?.image = image
         statusItem.button?.setAccessibilityLabel(controller.meeting != nil ? "Murmur, recording meeting notes"
             : controller.isRecording ? "Murmur, listening" : "Murmur")
         statusItem.button?.imagePosition = .imageLeft
         statusItem.button?.toolTip = controller.enabled ? "Murmur: " + controller.modesDescription : "Murmur is off"
+        if panel.isOpen {
+            let state = makeState()
+            if state != panel.model.state {
+                panel.model.state = state
+                panel.fitContent()
+            }
+        }
     }
 
     private func updatePulse() {
@@ -65,163 +114,123 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
+    /// The meeting's length next to the icon, to the second: from its start time, not from how
+    /// often the recorder reports, so it never jumps.
+    private func updateClock() {
+        guard let meeting = controller.meeting else {
+            clockTimer?.invalidate()
+            clockTimer = nil
+            statusItem.button?.title = ""
+            return
+        }
+        statusItem.button?.title = " " + MeetingTranscript.clock(meeting.elapsed)
+        guard clockTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let meeting = self.controller.meeting else { return }
+                self.statusItem.button?.title = " " + MeetingTranscript.clock(meeting.elapsed)
+            }
+        }
+        // A little slack lets macOS batch this wake-up with others.
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        clockTimer = timer
+    }
+
     private func symbol(_ name: String) -> NSImage? {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: "Murmur")
         image?.isTemplate = true
         return image
     }
 
-    // Rebuilt every time it opens so it always reflects current state. The top level stays short:
-    // what state Murmur is in, the things you do (dictate, record a meeting, snippets), and Settings.
-    // Everything else (models, microphone, pill, files, updates, diagnostics) lives in the Settings window.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        controller.detectLocalLLM()
+    // MARK: Panel
 
-        menu.addItem(headerItem())
-        if let fix = fixItem() { menu.addItem(fix) }
-        menu.addItem(.separator())
-
-        let dictation = item("Dictation", action: #selector(toggleEnabled), key: "e", symbol: "mic")
-        dictation.state = controller.enabled ? .on : .off
-        menu.addItem(dictation)
-        addMeetingItems(to: menu)
-
-        menu.addItem(.separator())
-        menu.addItem(item("Library…", action: #selector(showLibrary), key: "l", symbol: "books.vertical"))
-        menu.addItem(submenu("Recent", recentMenu(), symbol: "clock.arrow.circlepath"))
-        menu.addItem(submenu("Snippets", snippetsMenu(), symbol: "text.badge.plus"))
-        menu.addItem(submenu("Vocabulary", vocabularyMenu(), symbol: "character.book.closed"))
-
-        let update = updateItems()
-        if !update.isEmpty {
-            menu.addItem(.separator())
-            update.forEach(menu.addItem)
+    private func makeState() -> MenuState {
+        let c = controller
+        var state = MenuState()
+        (state.status, state.statusColor) = headerStatus
+        state.live = c.isRecording || c.meeting != nil
+        state.working = c.isWorking && !c.isRecording
+        if c.needsSetup {
+            state.fix = .setup
+        } else if let problem = c.problems.first {
+            state.fix = .problem(problem)
         }
-
-        menu.addItem(.separator())
-        menu.addItem(item("Settings…", action: #selector(showSettingsWindow), key: ",", symbol: "gearshape"))
-        menu.addItem(item("Quit Murmur", action: #selector(quit), key: "q", symbol: "power"))
-    }
-
-    /// The card at the top: Murmur's state, today's dictation, and which keys do what.
-    private func headerItem() -> NSMenuItem {
-        let (status, color) = headerStatus
-        let today = controller.stats.summary(lastDays: 1)
-        let minutes = Int(today.minutesSaved.rounded())
-        let line = today.words == 0
-            ? "Nothing dictated yet today"
-            : "\(today.words.formatted()) words today" + (minutes > 0 ? " · \(minutes) min saved" : "")
-        let header = MenuHeader(status: status, color: color, today: line,
-                                hints: controller.enabled ? controller.modeHints : [])
-        let view = NSHostingView(rootView: header)
-        view.frame = NSRect(origin: .zero, size: view.fittingSize)
-        view.setAccessibilityElement(true)
-        view.setAccessibilityLabel("Murmur, \(status). \(line).")
-        let item = NSMenuItem()
-        item.view = view
-        return item
+        state.enabled = c.enabled
+        state.hotkey = c.hotkeyDescription
+        state.hints = c.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) }
+        if let status = c.meetingStatus {
+            state.meeting = .busy(status)
+        } else if let meeting = c.meeting {
+            state.meeting = .recording(since: meeting.startedAt, warning: meeting.warnings.last)
+        }
+        state.meetingShortcut = c.meetingShortcutName
+        let today = c.stats.summary(lastDays: 1)
+        state.wordsToday = today.words
+        state.minutesSavedToday = Int(today.minutesSaved.rounded())
+        state.week = WidgetSnapshot.make(stats: c.stats, lastMeeting: nil, meetingStarted: nil, hotkey: "").week.map(\.words)
+        state.recent = c.recent.items.map { MenuState.Recent(id: $0.id, text: $0.preview, date: $0.date, composed: $0.mode == .compose) }
+        state.canUndo = c.canUndoLastDictation
+        switch c.updater.state {
+        case let .downloading(release): state.update = .downloading(tag: release.tag)
+        case let .ready(release, _): state.update = .available(tag: release.tag, highlights: release.highlights, downloaded: true)
+        case let .available(release): state.update = .available(tag: release.tag, highlights: release.highlights, downloaded: false)
+        case let .installing(step): state.update = .installing(step)
+        case .idle, .checking, .upToDate, .failed: state.update = .none
+        }
+        return state
     }
 
     private var headerStatus: (String, Color) {
-        if controller.needsSetup { return ("Set Up", .orange) }
-        if !controller.problems.isEmpty { return ("Needs Attention", .orange) }
-        if controller.meeting != nil { return ("Recording", .red) }
-        if controller.isRecording { return ("Listening", .red) }
+        if controller.needsSetup { return ("Set Up", Theme.attention) }
+        if !controller.problems.isEmpty { return ("Needs Attention", Theme.attention) }
+        if controller.meeting != nil { return ("Recording", Theme.recording) }
+        if controller.isRecording { return ("Listening", Theme.recording) }
         if !controller.enabled { return ("Off", .gray) }
-        if controller.isWorking { return ("Working", .blue) }
-        return ("Ready", .green)
+        if controller.isWorking { return ("Working", Theme.accent) }
+        return ("Ready", Theme.ready)
     }
 
-    /// Under the card when something needs fixing; it opens the fix.
-    private func fixItem() -> NSMenuItem? {
-        if controller.needsSetup {
-            return item("Finish Setup…", action: #selector(showSetup), symbol: "exclamationmark.triangle.fill")
+    /// Each closes the panel first, so a dialog or the text it types lands where it should.
+    private func makeActions() -> MenuActions {
+        func run(_ body: @escaping @MainActor (StatusMenu) -> Void) -> () -> Void {
+            { [weak self] in
+                guard let self else { return }
+                self.panel.close()
+                body(self)
+            }
         }
-        guard let problem = controller.problems.first else { return nil }
-        let line = item(problem, action: #selector(showProblems), symbol: "exclamationmark.triangle.fill")
-        line.toolTip = problem
-        if line.title.count > 60 { line.title = String(line.title.prefix(57)) + "…" }
-        return line
-    }
-
-    /// Just above Quit, like other menu bar apps: the update downloads by itself, then one click
-    /// installs it and restarts.
-    private func updateItems() -> [NSMenuItem] {
-        switch controller.updater.state {
-        case let .downloading(release):
-            return [info("Downloading Murmur \(release.tag)…", symbol: "arrow.down.circle")]
-        case let .ready(release, _):
-            return [info("An update is available (\(release.tag))", symbol: "arrow.down.circle"), whatsNew(release),
-                    item("Restart to Update", action: #selector(restartToUpdate), symbol: "arrow.clockwise")].compactMap { $0 }
-        case let .available(release):
-            return [info("An update is available (\(release.tag))", symbol: "arrow.down.circle"), whatsNew(release),
-                    item("Download and Restart", action: #selector(restartToUpdate), symbol: "arrow.clockwise")].compactMap { $0 }
-        case let .installing(step):
-            return [info(step, symbol: "arrow.down.circle")]
-        case .idle, .checking, .upToDate, .failed:
-            return []
+        var actions = MenuActions()
+        actions.toggleDictation = { [weak self] in
+            // Stays open: it is a switch, and the panel shows the new state at once.
+            self?.controller.enabled.toggle()
         }
-    }
-
-    /// "What's New in v0.2.3 ▸" with one line per change; any of them opens the full notes.
-    private func whatsNew(_ release: ReleaseInfo) -> NSMenuItem? {
-        let highlights = release.highlights
-        guard !highlights.isEmpty else { return nil }
-        let notes = NSMenu()
-        for line in highlights { notes.addItem(item("• " + line, action: #selector(openReleaseNotes))) }
-        notes.addItem(.separator())
-        notes.addItem(item("Full Release Notes…", action: #selector(openReleaseNotes)))
-        return submenu("What's New in \(release.tag)", notes, symbol: "sparkles")
-    }
-
-    @objc private func openReleaseNotes() {
-        controller.updater.openReleasePage()
-    }
-
-    private func addMeetingItems(to menu: NSMenu) {
-        if let status = controller.meetingStatus {
-            menu.addItem(info("Meeting Notes: \(status)", symbol: "hourglass"))
-        } else if let meeting = controller.meeting {
-            menu.addItem(item("Stop Meeting Notes · \(MeetingTranscript.clock(meeting.elapsed))", action: #selector(stopMeeting),
-                              key: "m", symbol: "stop.circle"))
-            menu.addItem(item("Live Transcript…", action: #selector(showLiveMeeting), symbol: "text.bubble"))
-            if let warning = meeting.warnings.last { menu.addItem(info(warning, symbol: "exclamationmark.triangle")) }
-        } else {
-            menu.addItem(item("Start Meeting Notes", action: #selector(startMeeting), key: "m", symbol: "record.circle"))
+        actions.startMeeting = run { $0.controller.startMeeting() }
+        actions.stopMeeting = run { $0.controller.stopMeeting() }
+        actions.showLiveMeeting = run { $0.controller.showLiveMeeting() }
+        actions.fix = run { menu in
+            if menu.controller.needsSetup { menu.controller.showSetup() } else { menu.controller.showSettings(tab: .about) }
         }
+        actions.copyRecent = { [weak self] id in
+            self?.panel.close()
+            self?.controller.copyRecent(id)
+        }
+        actions.undo = run { $0.undoLastDictation() }
+        actions.clearRecent = run { $0.controller.clearRecent() }
+        actions.showLibrary = run { $0.controller.showLibrary() }
+        actions.showSettings = run { $0.controller.showSettings() }
+        actions.quit = run { $0.quit() }
+        actions.showSnippets = { [weak self] in self?.popUp(self?.snippetsMenu()) }
+        actions.showWords = { [weak self] in self?.popUp(self?.vocabularyMenu()) }
+        actions.installUpdate = run { $0.restartToUpdate() }
+        actions.releaseNotes = run { $0.controller.updater.openReleasePage() }
+        return actions
     }
 
-    /// The last few things Murmur inserted; click one to copy it again. Memory only.
-    private func recentMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let undo = item("Undo Last Dictation", action: #selector(undoLastDictation), symbol: "arrow.uturn.backward")
-        undo.isEnabled = controller.canUndoLastDictation
-        undo.toolTip = "Sends ⌘Z to the app it went into. Or just say \u{201C}scratch that\u{201D}."
-        menu.addItem(undo)
-        let fix = item("Fix a Word…", action: #selector(addCorrection), symbol: "character.cursor.ibeam")
-        fix.toolTip = "Always write a word it keeps getting wrong the way it should be."
-        menu.addItem(fix)
-        menu.addItem(.separator())
-        let items = controller.recent.items
-        if items.isEmpty {
-            menu.addItem(info("Nothing yet. Your last 10 dictations appear here."))
-            return menu
-        }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        for entry in items {
-            let choice = item(entry.preview, action: #selector(copyRecent(_:)),
-                              symbol: entry.mode == .compose ? "sparkles" : "text.quote")
-            choice.representedObject = entry.id.uuidString
-            choice.toolTip = "\(formatter.localizedString(for: entry.date, relativeTo: Date())) · click to copy"
-            menu.addItem(choice)
-        }
-        menu.addItem(.separator())
-        menu.addItem(info("Click one to copy it. Kept only until Murmur quits."))
-        menu.addItem(item("Clear", action: #selector(clearRecent), symbol: "trash"))
-        return menu
+    /// A menu at the pointer, over the panel; choosing an item closes the panel (see `item`).
+    private func popUp(_ menu: NSMenu?) {
+        guard let menu else { return }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     /// Saved text: click one to type it where you are; say its phrase to do the same by voice.
@@ -249,11 +258,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return menu
     }
 
-    /// Names and jargon Whisper should spell right.
+    /// Names and jargon Whisper should spell right, and words to always write differently.
     private func vocabularyMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(item("Add Word…", action: #selector(addVocabularyWord), symbol: "plus"))
+        menu.addItem(item("Add a Word…", action: #selector(addVocabularyWord), symbol: "plus"))
+        let fix = item("Fix a Word…", action: #selector(addCorrection), symbol: "character.cursor.ibeam")
+        fix.toolTip = "Always write a word it keeps getting wrong the way it should be."
+        menu.addItem(fix)
         let words = controller.vocabulary
         if words.isEmpty {
             menu.addItem(info("Names and jargon Whisper keeps getting wrong"))
@@ -268,13 +280,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(info("Click a word to remove it"))
         }
         return menu
-    }
-
-    private func submenu(_ title: String, _ menu: NSMenu, symbol: String? = nil) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = menu
-        item.image = symbol.flatMap(Self.icon)
-        return item
     }
 
     private func item(_ title: String, action: Selector, key: String = "", symbol: String? = nil) -> NSMenuItem {
@@ -306,16 +311,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     // MARK: Actions
 
     @objc private func toggleEnabled() {
+        panel.close()
         controller.enabled.toggle()
-    }
-
-    @objc private func showSetup() {
-        controller.showSetup()
-    }
-
-    /// The ⚠️ status line: Settings → About lists every problem next to the settings file.
-    @objc private func showProblems() {
-        controller.showSettings(tab: .about)
     }
 
     /// One click, no questions, unless a meeting is recording: it would be saved without its summary.
@@ -333,16 +330,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         controller.updater.install(release)
     }
 
-    @objc private func copyRecent(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
-        controller.copyRecent(id)
-    }
-
-    @objc private func clearRecent() {
-        controller.clearRecent()
-    }
-
     @objc private func addVocabularyWord() {
+        panel.close()
         let alert = NSAlert()
         alert.messageText = "Add to Vocabulary"
         alert.informativeText = "A name or term Whisper keeps misspelling, written the way it should appear."
@@ -359,6 +348,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// "It writes … / Should be …": a correction applied to every dictation from now on.
     @objc private func addCorrection() {
+        panel.close()
         let alert = NSAlert()
         alert.messageText = "Fix a Word"
         alert.informativeText = "From now on, whenever it writes the first, it writes the second instead."
@@ -380,11 +370,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func removeVocabularyWord(_ sender: NSMenuItem) {
+        panel.close()
         guard let word = sender.representedObject as? String else { return }
         controller.removeVocabulary(word)
     }
 
     @objc private func addSnippet() {
+        panel.close()
         let alert = NSAlert()
         alert.messageText = "Add a Snippet"
         alert.informativeText = "Say the phrase on its own and the text is typed instead."
@@ -409,20 +401,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func insertSnippet(_ sender: NSMenuItem) {
+        panel.close()
         guard let index = sender.representedObject as? Int, controller.snippets.indices.contains(index) else { return }
         controller.insertSnippet(controller.snippets[index])
     }
 
     @objc private func editSnippets() {
+        panel.close()
         controller.showSettings(tab: .snippets)
     }
 
     @objc private func showSettingsWindow() {
+        panel.close()
         controller.showSettings()
-    }
-
-    @objc private func showLiveMeeting() {
-        controller.showLiveMeeting()
     }
 
     @objc private func undoLastDictation() {
@@ -431,16 +422,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func showLibrary() {
+        panel.close()
         controller.showLibrary()
-    }
-
-
-    @objc private func startMeeting() {
-        controller.startMeeting()
-    }
-
-    @objc private func stopMeeting() {
-        controller.stopMeeting()
     }
 
     @objc private func quit() {
@@ -454,74 +437,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         alert.informativeText = text
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
-    }
-}
-
-/// The top of the menu, as a card: Murmur's bars and state, today's dictation, and key caps for
-/// what each key combination does.
-struct MenuHeader: View {
-    let status: String
-    let color: Color
-    let today: String
-    let hints: [(keys: String, action: String)]
-
-    static let width: CGFloat = 300
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                BrandBars()
-                Text("Murmur").font(.system(size: 13, weight: .semibold))
-                Spacer(minLength: 8)
-                HStack(spacing: 5) {
-                    Circle().fill(color).frame(width: 7, height: 7)
-                    Text(status).font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(color.opacity(0.15)))
-            }
-            Text(today).font(.system(size: 12)).foregroundStyle(.secondary)
-            if !hints.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
-                    ForEach(Array(stride(from: 0, to: hints.count, by: 2)), id: \.self) { row in
-                        GridRow {
-                            hint(hints[row])
-                            if row + 1 < hints.count { hint(hints[row + 1]) }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .frame(width: Self.width, alignment: .leading)
-    }
-
-    private func hint(_ hint: (keys: String, action: String)) -> some View {
-        HStack(spacing: 5) {
-            KeyCap(hint.keys)
-            Text(hint.action).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// Murmur's 13 bars in its purple.
-private struct BrandBars: View {
-    var body: some View {
-        HStack(alignment: .center, spacing: 1) {
-            ForEach(MenuBarIcon.heights.indices, id: \.self) { index in
-                Capsule().frame(width: 1.5, height: Self.height(index))
-            }
-        }
-        .frame(height: 12)
-        .foregroundStyle(Color.purple.gradient)
-        .accessibilityHidden(true)
-    }
-
-    static func height(_ index: Int) -> CGFloat {
-        max(1.5, 12 * MenuBarIcon.heights[index])
     }
 }
 #endif

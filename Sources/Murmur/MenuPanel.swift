@@ -1,0 +1,662 @@
+#if os(macOS)
+import AppKit
+import QuartzCore
+import SwiftUI
+import MurmurCore
+import MurmurWidgetViews
+
+/// Everything the menu bar panel shows, read from the controller each time it opens or changes.
+struct MenuState: Equatable {
+    enum Meeting: Equatable {
+        case idle
+        /// "Starting…", "Summarizing…": nothing to press until it is done.
+        case busy(String)
+        case recording(since: Date, warning: String?)
+    }
+
+    enum Fix: Equatable {
+        case setup
+        case problem(String)
+    }
+
+    enum Update: Equatable {
+        case none
+        case downloading(tag: String)
+        case available(tag: String, highlights: [String], downloaded: Bool)
+        case installing(String)
+    }
+
+    struct Hint: Hashable {
+        var keys: String
+        var action: String
+    }
+
+    struct Recent: Identifiable, Equatable {
+        var id: UUID
+        var text: String
+        var date: Date
+        var composed: Bool
+    }
+
+    var status = "Ready"
+    var statusColor = Theme.ready
+    /// Recording a dictation or a meeting: the badge breathes.
+    var live = false
+    /// Transcribing or writing: the bars ripple.
+    var working = false
+    var fix: Fix?
+    var enabled = true
+    var hotkey = "fn"
+    var hints: [Hint] = []
+    var meeting = Meeting.idle
+    var meetingShortcut: String?
+    var wordsToday = 0
+    var minutesSavedToday = 0
+    /// Words a day, oldest first; the last is today.
+    var week: [Int] = Array(repeating: 0, count: 7)
+    var recent: [Recent] = []
+    var canUndo = false
+    var update = Update.none
+}
+
+/// What the panel's buttons do. The panel closes itself first.
+struct MenuActions {
+    var toggleDictation: () -> Void = {}
+    var startMeeting: () -> Void = {}
+    var stopMeeting: () -> Void = {}
+    var showLiveMeeting: () -> Void = {}
+    var fix: () -> Void = {}
+    var copyRecent: (UUID) -> Void = { _ in }
+    var undo: () -> Void = {}
+    var clearRecent: () -> Void = {}
+    var showLibrary: () -> Void = {}
+    var showSettings: () -> Void = {}
+    var quit: () -> Void = {}
+    /// The snippets, to type one where you are, add or edit them: a menu at the pointer.
+    var showSnippets: () -> Void = {}
+    /// Vocabulary and corrections: a menu at the pointer.
+    var showWords: () -> Void = {}
+    var installUpdate: () -> Void = {}
+    var releaseNotes: () -> Void = {}
+}
+
+@MainActor
+final class MenuModel: ObservableObject {
+    @Published var state = MenuState()
+}
+
+/// The panel under the menu bar icon, laid out like Control Center: Murmur's state, the two things
+/// you switch (dictation and meeting notes), today's words, the keys, recent dictations, and a row
+/// of everything else.
+struct MenuPanelView: View {
+    let state: MenuState
+    let actions: MenuActions
+
+    static let width: CGFloat = 340
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MenuPanelHeader(state: state)
+            if let fix = state.fix { FixBanner(fix: fix, action: actions.fix) }
+            tiles
+            if case let .recording(_, warning) = state.meeting { MeetingExtras(warning: warning, actions: actions) }
+            TodayCard(state: state)
+            if state.enabled && !state.hints.isEmpty { HintsGrid(hints: state.hints) }
+            if !state.recent.isEmpty { RecentList(state: state, actions: actions) }
+            if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
+            Divider().padding(.horizontal, -4)
+            MenuFooter(state: state, actions: actions)
+        }
+        .padding(14)
+        .frame(width: Self.width)
+        .tint(Theme.accent)
+    }
+
+    private var tiles: some View {
+        HStack(spacing: 8) {
+            ToggleTile(symbol: state.enabled ? "mic.fill" : "mic.slash.fill", title: "Dictation",
+                       subtitle: state.enabled ? "Hold \(state.hotkey)" : "Off", on: state.enabled, color: Theme.accent,
+                       shortcut: KeyboardShortcut("e", modifiers: .command), action: actions.toggleDictation)
+                .help(state.enabled ? "Turn dictation off (⌘E)" : "Turn dictation on (⌘E)")
+            MeetingTile(meeting: state.meeting, shortcut: state.meetingShortcut, actions: actions)
+        }
+    }
+}
+
+private struct MenuPanelHeader: View {
+    let state: MenuState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            BrandBars(height: 14, animating: state.working)
+            Text("Murmur").font(.system(size: 14, weight: .semibold))
+            Spacer(minLength: 8)
+            StatusBadge(text: state.status, color: state.statusColor, pulsing: state.live)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Murmur, \(state.status)")
+    }
+}
+
+/// "Finish Setup" or the first problem, in orange; it opens the fix.
+private struct FixBanner: View {
+    let fix: MenuState.Fix
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
+                Text(text).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.attention.opacity(0.13)))
+        }
+        .buttonStyle(.plain)
+        .help(text)
+    }
+
+    private var text: String {
+        switch fix {
+        case .setup: return "Finish setting up Murmur"
+        case let .problem(message): return message
+        }
+    }
+}
+
+/// A Control Center module: a round icon that fills with color when on, a title and a state line.
+private struct ToggleTile: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    let on: Bool
+    let color: Color
+    var shortcut: KeyboardShortcut?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            TileBody(symbol: symbol, on: on, color: color) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .buttonStyle(TileButtonStyle())
+        .keyboardShortcut(shortcut)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle)
+    }
+}
+
+private struct TileBody<Lines: View>: View {
+    let symbol: String
+    let on: Bool
+    let color: Color
+    @ViewBuilder let lines: Lines
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(on ? AnyShapeStyle(color.gradient) : AnyShapeStyle(Color.primary.opacity(0.1)))
+                .frame(width: 30, height: 30)
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            VStack(alignment: .leading, spacing: 1) { lines }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.06)))
+    }
+}
+
+/// Presses in a little, at once: it feels like a switch.
+private struct TileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+/// Start, the live clock while recording (the system keeps it ticking), or what it is busy with.
+private struct MeetingTile: View {
+    let meeting: MenuState.Meeting
+    let shortcut: String?
+    let actions: MenuActions
+
+    var body: some View {
+        switch meeting {
+        case .idle:
+            Button(action: actions.startMeeting) {
+                TileBody(symbol: "record.circle", on: false, color: Theme.recording) {
+                    Text("Meeting Notes").font(.system(size: 13, weight: .semibold))
+                    Text(shortcut.map { "Start · \($0)" } ?? "Start").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(TileButtonStyle())
+            .keyboardShortcut("m", modifiers: .command)
+            .help("Transcribe a call and write a summary when it ends (⌘M)")
+            .accessibilityLabel("Start Meeting Notes")
+        case let .busy(status):
+            TileBody(symbol: "hourglass", on: true, color: .gray) {
+                Text("Meeting Notes").font(.system(size: 13, weight: .semibold))
+                Text(status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        case let .recording(since, _):
+            Button(action: actions.stopMeeting) {
+                TileBody(symbol: "stop.fill", on: true, color: Theme.recording) {
+                    Text("Stop Notes").font(.system(size: 13, weight: .semibold))
+                    Text(since, style: .timer).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(TileButtonStyle())
+            .keyboardShortcut("m", modifiers: .command)
+            .help("Stop and write the summary (⌘M)")
+            .accessibilityLabel("Stop Meeting Notes")
+        }
+    }
+}
+
+/// While a meeting records: the live transcript, and the last thing that went wrong.
+private struct MeetingExtras: View {
+    let warning: String?
+    let actions: MenuActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: actions.showLiveMeeting) {
+                HStack(spacing: 8) {
+                    Image(systemName: "text.bubble").frame(width: 18)
+                    Text("Live Transcript")
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(RowButtonStyle())
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.attention)
+                    .lineLimit(3)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+}
+
+/// Today's words and the time they saved, with the week as bars.
+private struct TodayCard: View {
+    let state: MenuState
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                GroupLabel("Today")
+                if state.wordsToday == 0 {
+                    Text("Nothing dictated yet").font(.system(size: 15, weight: .semibold))
+                    Text(state.enabled ? "Hold \(state.hotkey) and talk, in any app." : "Dictation is off.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(state.wordsToday.formatted())
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                        Text(state.wordsToday == 1 ? "word" : "words").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Text(state.minutesSavedToday > 0 ? "About \(state.minutesSavedToday) min saved" : "Keep going: time saved adds up")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            WeekBars(week: state.week)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Seven bars, today's in Murmur's colors.
+struct WeekBars: View {
+    let week: [Int]
+    var height: CGFloat = 34
+
+    var body: some View {
+        let most = max(1, week.max() ?? 1)
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(week.indices, id: \.self) { index in
+                Capsule()
+                    .fill(index == week.count - 1 ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)))
+                    .frame(width: 6, height: Self.barHeight(week[index], most: most, room: height))
+            }
+        }
+        .frame(height: height, alignment: .bottom)
+        .accessibilityElement()
+        .accessibilityLabel("\(week.reduce(0, +).formatted()) words this week")
+    }
+
+    static func barHeight(_ words: Int, most: Int, room: CGFloat) -> CGFloat {
+        max(4, room * CGFloat(words) / CGFloat(most))
+    }
+}
+
+/// Which keys do what: "fn  dictate", "fn⌃  clean up".
+private struct HintsGrid: View {
+    let hints: [MenuState.Hint]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: hints.count, by: 2)), id: \.self) { row in
+                GridRow {
+                    cell(hints[row])
+                    if row + 1 < hints.count { cell(hints[row + 1]) }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func cell(_ hint: MenuState.Hint) -> some View {
+        HStack(spacing: 6) {
+            KeyCap(hint.keys)
+            Text(hint.action).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The last few things Murmur typed: click one to copy it again.
+private struct RecentList: View {
+    let state: MenuState
+    let actions: MenuActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                GroupLabel("Recent")
+                Spacer()
+                if state.canUndo {
+                    Button("Undo Last", action: actions.undo)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                        .help("Sends ⌘Z to the app it went into. Or say \u{201C}scratch that\u{201D}.")
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
+            ForEach(state.recent.prefix(3)) { item in
+                Button { actions.copyRecent(item.id) } label: { RecentRow(item: item) }
+                    .buttonStyle(RowButtonStyle())
+                    .help("Click to copy")
+            }
+        }
+    }
+}
+
+private struct RecentRow: View {
+    let item: MenuState.Recent
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: hovering ? "doc.on.doc" : (item.composed ? "sparkles" : "text.quote"))
+                .font(.system(size: 11))
+                .foregroundStyle(hovering ? Theme.accent : Color.secondary)
+                .frame(width: 16)
+            Text(item.text).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 6)
+            Text(Self.ago(item.date)).font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Copies it")
+    }
+
+    /// "now", "4m", "2h", "Mon".
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600))h" }
+        return date.formatted(.dateTime.weekday(.abbreviated))
+    }
+}
+
+private struct UpdateBanner: View {
+    let update: MenuState.Update
+    let actions: MenuActions
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: "arrow.down", color: Theme.accent, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                if case let .available(_, highlights, _) = update, let first = highlights.first {
+                    Button(first, action: actions.releaseNotes)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help("What's new")
+                }
+            }
+            Spacer(minLength: 6)
+            switch update {
+            case let .available(_, _, downloaded):
+                Button(downloaded ? "Restart" : "Update", action: actions.installUpdate)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            case .downloading, .installing:
+                ProgressView().controlSize(.small)
+            case .none:
+                EmptyView()
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.accent.opacity(0.1)))
+    }
+
+    private var title: String {
+        switch update {
+        case let .available(tag, _, _): return "Murmur \(tag) is ready"
+        case let .downloading(tag): return "Downloading Murmur \(tag)…"
+        case let .installing(step): return step
+        case .none: return ""
+        }
+    }
+}
+
+/// Library, snippets, words, settings and quit, as one row of small buttons. Snippets and Words
+/// open a menu at the pointer.
+private struct MenuFooter: View {
+    let state: MenuState
+    let actions: MenuActions
+
+    var body: some View {
+        HStack(spacing: 2) {
+            FooterButton(title: "Library", symbol: "books.vertical", help: "Everything Compose wrote, and your meeting notes (⌘L)",
+                         shortcut: KeyboardShortcut("l", modifiers: .command), action: actions.showLibrary)
+            FooterButton(title: "Snippets", symbol: "text.badge.plus", help: "Click one to type it where you are, or say its phrase",
+                         action: actions.showSnippets)
+            FooterButton(title: "Words", symbol: "character.book.closed", help: "Names to spell right, and words to always fix",
+                         action: actions.showWords)
+            FooterButton(title: "Settings", symbol: "gearshape", help: "Settings (⌘,)",
+                         shortcut: KeyboardShortcut(",", modifiers: .command), action: actions.showSettings)
+            FooterButton(title: "Quit", symbol: "power", help: "Quit Murmur (⌘Q)",
+                         shortcut: KeyboardShortcut("q", modifiers: .command), action: actions.quit)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct FooterButton: View {
+    let title: String
+    let symbol: String
+    let help: String
+    var shortcut: KeyboardShortcut?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { FooterLabel(title: title, symbol: symbol) }
+            .buttonStyle(RowButtonStyle())
+            .keyboardShortcut(shortcut)
+            .help(help)
+    }
+}
+
+private struct FooterLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 14)).frame(height: 16)
+            Text(title).font(.system(size: 10))
+        }
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The panel window: borderless, never activates Murmur (the app you were typing in stays in
+/// front), but takes the keyboard so Esc and the ⌘ shortcuts work. Built once and kept, so it
+/// opens instantly; it closes on Esc, on a click anywhere else, or after any action.
+@MainActor
+final class MenuPanelController: NSObject, NSWindowDelegate {
+    let model: MenuModel
+    private let panel: MenuWindow
+    private let hosting: NSHostingView<MenuPanelRoot>
+    private var mouseMonitor: Any?
+    private var closedAt = Date.distantPast
+    /// Called when the panel closes, so the menu bar icon stops looking pressed.
+    var onClose: (() -> Void)?
+
+    init(actions: MenuActions) {
+        let model = MenuModel()
+        self.model = model
+        hosting = NSHostingView(rootView: MenuPanelRoot(model: model, actions: actions))
+        panel = MenuWindow(contentRect: NSRect(x: 0, y: 0, width: MenuPanelView.width, height: 400),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init()
+        panel.isFloatingPanel = true
+        panel.level = .popUpMenu
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.contentView = hosting
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.close() }
+    }
+
+    var isOpen: Bool { panel.isVisible }
+
+    /// The window, for the screenshot tests.
+    var window: NSWindow { panel }
+
+    func toggle(under button: NSStatusBarButton) {
+        if isOpen {
+            close()
+        } else if Date().timeIntervalSince(closedAt) > 0.25 {
+            // A click on the icon that just closed the panel (by taking focus) must not reopen it.
+            open(under: button)
+        }
+    }
+
+    func open(under button: NSStatusBarButton?) {
+        let size = hosting.fittingSize
+        var origin = NSPoint(x: 0, y: 0)
+        if let button, let buttonWindow = button.window {
+            let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+            let screen = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? anchor
+            origin.x = min(max(anchor.minX, screen.minX + 8), screen.maxX - size.width - 8)
+            origin.y = anchor.minY - 5 - size.height
+        } else if let screen = NSScreen.main?.visibleFrame {
+            origin = NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 8)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.alphaValue = animate ? 0 : 1
+        panel.makeKeyAndOrderFront(nil)
+        if animate {
+            let panel = panel
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+    }
+
+    /// The content changed while open (a meeting started, a dictation went in): fit it, keeping the top edge.
+    func fitContent() {
+        guard isOpen else { return }
+        // Next turn of the run loop, once SwiftUI has laid out the new state.
+        Task { @MainActor [weak self] in
+            guard let self, self.isOpen else { return }
+            let size = self.hosting.fittingSize
+            let frame = self.panel.frame
+            guard size != frame.size else { return }
+            self.panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height),
+                                display: true)
+            self.panel.invalidateShadow()
+        }
+    }
+
+    func close() {
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        guard isOpen else { return }
+        closedAt = Date()
+        panel.orderOut(nil)
+        onClose?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        close()
+    }
+}
+
+/// Re-renders when the state changes; the actions never do.
+struct MenuPanelRoot: View {
+    @ObservedObject var model: MenuModel
+    let actions: MenuActions
+
+    var body: some View {
+        MenuPanelView(state: model.state, actions: actions)
+            .panelSurface()
+    }
+}
+
+/// Takes the keyboard without activating Murmur; Esc closes it.
+private final class MenuWindow: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+#endif

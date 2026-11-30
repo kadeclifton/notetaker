@@ -1,7 +1,9 @@
 #if os(macOS)
 import AppKit
+import QuartzCore
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// Watches for a call starting (another app holding the microphone while Zoom, Teams, FaceTime or a
 /// browser runs) and offers to take meeting notes; and, while notes are being taken, for the call
@@ -39,11 +41,12 @@ final class CallWatcher {
         let others = AudioDevices.otherAppsUsingInput()
         if others == true, showing == .stop { dismiss() }
         if endDetector.update(othersUsingMic: others, sinceSpeech: since) {
-            present(.stop,
-                    title: "Stop meeting notes?",
-                    message: others == false ? "The call seems to have ended. Murmur can stop now and write the summary."
-                        : "Nobody has spoken for a few minutes. Murmur can stop now and write the summary.",
-                    primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again",
+            present(.stop, CallOfferContent(
+                kind: .stop,
+                title: others == false ? "The call seems to be over" : "Nobody has spoken for a while",
+                message: "Stop the meeting notes now and Murmur writes the summary.",
+                primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again",
+                icon: NSApp.applicationIconImage),
                     accept: { [weak self] in self?.onStopMeeting?() },
                     neverAction: { [weak self] in self?.onNeverOfferStop?() })
         }
@@ -112,49 +115,85 @@ final class CallWatcher {
             timer = nil
         }
         if let app = offer {
-            present(.start,
-                    title: "Take notes for this call?",
-                    message: "Looks like a call started in \(app). Murmur can transcribe it and write a summary when it ends. Let the others know.",
-                    primary: "Take Notes", secondary: "Not Now", never: "Don't Ask Again",
+            // The same app the detector named: the first running one it knows, frontmost first.
+            let bundleID = apps.first { CallDetector.meetingApps[$0] != nil }
+            present(.start, CallOfferContent.start(app: app, icon: bundleID.flatMap(Self.icon(bundleID:))),
                     accept: { [weak self] in self?.onAccept?() },
                     neverAction: { [weak self] in self?.onNeverAsk?() })
         }
     }
 
-    private func present(_ kind: Offer, title: String, message: String, primary: String, secondary: String, never: String,
+    /// The call app's own icon, so the banner says at a glance which call it means.
+    static func icon(bundleID: String) -> NSImage? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
+    }
+
+    /// Slides in at the top right, where notifications appear. It never takes focus, so the call
+    /// app keeps the keyboard. An offer to start leaves after 45 s unless the pointer is on it; an
+    /// offer to stop stays until answered, as the summary is worth not missing.
+    private func present(_ kind: Offer, _ content: CallOfferContent,
                          accept: @escaping () -> Void, neverAction: @escaping () -> Void) {
         dismiss()
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 120),
-                            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .utilityWindow],
-                            backing: .buffered, defer: false)
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+        let panel = BannerPanel(contentRect: NSRect(x: 0, y: 0, width: CallOfferView.width, height: 120),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Clicks reach the buttons, but the call app keeps the keyboard.
+        panel.becomesKeyOnlyIfNeeded = true
         panel.isFloatingPanel = true
         panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
-        let view = CallOfferView(title: title, message: message, primary: primary, secondary: secondary, never: never,
+        let lifetime: TimeInterval? = kind == .start ? 45 : nil
+        let view = CallOfferView(content: content,
                                  accept: { [weak self] in self?.dismiss(); accept() },
                                  later: { [weak self] in self?.dismiss() },
-                                 neverAction: { [weak self] in self?.dismiss(); neverAction() })
-        panel.contentView = NSHostingView(rootView: view)
-        panel.setContentSize(panel.contentView?.fittingSize ?? NSSize(width: 340, height: 120))
+                                 neverAction: { [weak self] in self?.dismiss(); neverAction() },
+                                 hovering: { [weak self] inside in self?.holdOpen(inside) })
+        let hosting = NSHostingView(rootView: view)
+        panel.contentView = hosting
+        let size = hosting.fittingSize
         if let screen = NSScreen.main {
             let area = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: area.maxX - panel.frame.width - 16, y: area.maxY - panel.frame.height - 12))
+            let final = NSRect(x: area.maxX - size.width - 12, y: area.maxY - size.height - 10, width: size.width, height: size.height)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                panel.setFrame(final, display: true)
+                panel.orderFrontRegardless()
+            } else {
+                panel.setFrame(final.offsetBy(dx: 40, dy: 0), display: true)
+                panel.alphaValue = 0
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.28
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+                    panel.animator().setFrame(final, display: true)
+                    panel.animator().alphaValue = 1
+                }
+            }
+        } else {
+            panel.setContentSize(size)
+            panel.orderFrontRegardless()
         }
-        panel.orderFrontRegardless()
         self.panel = panel
         showing = kind
-        // The stop offer stays until answered: the summary is worth not missing.
-        guard kind == .start else { return }
-        closeTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: false) { [weak self] _ in
+        if let lifetime { scheduleClose(after: lifetime) }
+    }
+
+    private func scheduleClose(after seconds: TimeInterval) {
+        closeTimer?.invalidate()
+        closeTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in self?.dismiss() }
         }
+    }
+
+    /// The pointer on the banner: you are reading it, so it waits for your answer.
+    private func holdOpen(_ inside: Bool) {
+        guard inside, showing == .start else { return }
+        closeTimer?.invalidate()
+        closeTimer = nil
     }
 
     func dismiss() {
@@ -166,35 +205,116 @@ final class CallWatcher {
     }
 }
 
+/// What a banner says.
+struct CallOfferContent {
+    enum Kind { case start, stop }
+    var kind: Kind
+    var title: String
+    var message: String
+    var primary: String
+    var secondary: String
+    var never: String
+    var icon: NSImage?
+
+    /// "Zoom is using the microphone…"
+    static func start(app: String, icon: NSImage?) -> CallOfferContent {
+        let named = app.prefix(1).uppercased() + app.dropFirst()
+        return CallOfferContent(kind: .start, title: "Take notes for this call?",
+                                message: "\(named) is using the microphone. Murmur can transcribe the call and write a summary when it ends.",
+                                primary: "Take Notes", secondary: "Not Now", never: "Don't Ask Again", icon: icon)
+    }
+}
+
+/// A banner like a notification: the call app's icon with Murmur's bars on it, the question, and
+/// the answers.
 struct CallOfferView: View {
-    let title: String
-    let message: String
-    let primary: String
-    let secondary: String
-    let never: String
+    let content: CallOfferContent
     let accept: () -> Void
     let later: () -> Void
     let neverAction: () -> Void
+    var hovering: (Bool) -> Void = { _ in }
+
+    static let width: CGFloat = 372
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "waveform.and.mic").font(.title2).foregroundStyle(.purple).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(message)
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                CallOfferIcon(icon: content.icon, kind: content.kind)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(content.title).font(.system(size: 13, weight: .semibold))
+                    Text(content.message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if content.kind == .start {
+                        Label("Let the others know you're taking notes.", systemImage: "person.2")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 2)
+                    }
                 }
+                Spacer(minLength: 0)
+                Button(action: later) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close")
+                .accessibilityLabel("Close")
             }
-            HStack {
-                Button(never, action: neverAction).buttonStyle(.link).font(.caption)
+            HStack(spacing: 8) {
+                Button(content.never, action: neverAction)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Button(secondary, action: later)
-                Button(primary, action: accept).keyboardShortcut(.defaultAction)
+                Button(content.secondary, action: later)
+                    .controlSize(.regular)
+                Button(content.primary, action: accept)
+                    .buttonStyle(.borderedProminent)
+                    .tint(content.kind == .stop ? Theme.recording : Theme.accent)
+                    .controlSize(.regular)
             }
+            .padding(.leading, 48)
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: Self.width)
+        .panelSurface(cornerRadius: Theme.Radius.panel, material: .popover)
+        .onHover(perform: hovering)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(content.title)
+    }
+}
+
+/// Can take the keyboard if a control needs it; buttons alone never make it.
+private final class BannerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// The call app's icon with Murmur's mark in a corner, or Murmur's own icon.
+private struct CallOfferIcon: View {
+    let icon: NSImage?
+    let kind: CallOfferContent.Kind
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let icon {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 36, height: 36)
+            } else {
+                IconTile(symbol: "waveform", color: Theme.accent, size: 36)
+            }
+            if kind == .start {
+                Circle()
+                    .fill(Theme.gradient)
+                    .frame(width: 18, height: 18)
+                    .overlay { BrandBars(height: 7, fill: .foreground).foregroundStyle(.white) }
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
+                    .offset(x: 4, y: 4)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .accessibilityHidden(true)
     }
 }
 #endif

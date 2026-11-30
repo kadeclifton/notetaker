@@ -132,24 +132,28 @@ tccutil reset ListenEvent com.github.kadeclifton.murmur
 tccutil reset ScreenCapture com.github.kadeclifton.murmur
 ```
 
-## The menu
+## The menu bar panel
 
-Click the wave in the menu bar:
+Click the wave in the menu bar. A panel opens under it, like Control Center; it never takes you out
+of the app you were typing in. Esc or a click anywhere else closes it. Right-click the wave for a
+short classic menu (Dictation, Library, Settings, Quit).
 
-- **A card at the top**: Murmur's state (Ready, Recording, Off…), today's words and time saved, and
-  key caps for what each key combination does. **Finish Setup…** appears under it when something
-  needs fixing (click it).
-- **Dictation** (⌘E): on/off.
-- **Start Meeting Notes** (⌘M in the menu, ⌃⌥M anywhere); while recording, **Live Transcript…**.
-- **Library…** (⌘L): everything Compose has written, and every meeting's notes, grouped by day and
+- **At the top**: Murmur's state (Ready, Listening, Recording, Working, Off) and, in orange, anything
+  that needs fixing (click it).
+- **Dictation** (⌘E): on/off, with the key to hold.
+- **Meeting Notes** (⌘M in the panel, ⌃⌥M anywhere): start, or stop with the meeting's live clock;
+  while recording, **Live Transcript** and any problem with the recording.
+- **Today**: words dictated and time saved, with the week as bars; key caps for what each key
+  combination does.
+- **Recent**: the last three dictations and composes, click to copy again (kept in memory only), and
+  **Undo Last**.
+- **Library** (⌘L): everything Compose has written, and every meeting's notes, grouped by day and
   searchable.
-- **Recent**: **Undo Last Dictation**, then the last 10 dictations and composes, click to copy again
-  (kept in memory only).
 - **Snippets**: click one to type it where you are, **Add Snippet…**, and **Edit Snippets…**.
-- **Vocabulary**: add or remove the names and jargon passed to Whisper (`transcription.vocabulary`).
-- **Recent → Fix a Word…**: always write something it keeps getting wrong the way it should be
+- **Words**: add or remove the names and jargon passed to Whisper (`transcription.vocabulary`), and
+  **Fix a Word…** to always write something it keeps getting wrong the way it should be
   (`transcription.corrections`, also in Settings… → Speech).
-- **Settings…** (⌘,): everything else, in one window with a searchable sidebar. **General**: hotkey picker, launch at login,
+- **Settings** (⌘,): everything else, in one window with a searchable sidebar. **General**: hotkey picker, launch at login,
   sounds, pill position; **Speech** (microphone, speech model and how long the last
   dictation took, Neural Engine, vocabulary); **Writing** (whether plain fn cleans up too, which
   models clean up and compose, how long Ollama keeps the cleanup model loaded, and the Compose model:
@@ -157,8 +161,8 @@ Click the wave in the menu bar:
   API key files, and anything that needs fixing.
   Picking a specific microphone helps in clamshell mode with a webcam or display mic; a silent
   recording names the mic it listened to, and quiet mics are boosted (up to +26 dB).
-- **An update is available · Restart to Update** appears just above Quit once a newer release has
-  downloaded in the background.
+- **Murmur vX is ready · Restart** appears near the bottom once a newer release has downloaded in the
+  background.
 
 ## Using it
 
@@ -168,8 +172,8 @@ Click the wave in the menu bar:
 | Hold fn⌃, talk, release | Insert it cleaned up: no "um"s, fixed punctuation, your words |
 | Hold fn⌃⌥, talk, release | Compose: a preview panel writes it up; ⏎ inserts, Esc closes |
 | Select text, hold fn⇧, say what to change | Edit: the selection is rewritten and replaced (uses the Compose model) |
-| ⌃⌥V anywhere | Paste your last dictation again (`insertion.pasteLastShortcut`) |
-| ⌃⌥M anywhere | Start Meeting Notes; again to stop and summarize (`meeting.shortcut`) |
+| ⌃⌥V anywhere | Paste your last dictation again (Settings → General, or `insertion.pasteLastShortcut`) |
+| ⌃⌥M anywhere | Start Meeting Notes; again to stop and summarize (Settings → Meetings, or `meeting.shortcut`) |
 | Double-tap the hotkey | Hands-free recording starts (pill shows 🔒 Hands-free) |
 | Tap the hotkey during hands-free | Stop, transcribe, insert |
 | Esc while recording | Discard the recording |
@@ -249,9 +253,10 @@ appears when Murmur uses its own.
 
 ## Meeting Notes
 
-1. Menu bar icon → **Start Meeting Notes** (⌘M while the menu is open). The icon turns into ⏺ with a timer.
+1. Menu bar icon → **Meeting Notes** (⌘M while the panel is open). The icon turns red-filled with a
+   clock beside it.
 2. Have your meeting. Dictation still works at the same time.
-3. Menu bar icon → **Stop Meeting Notes**. Murmur transcribes the last bit, writes the summary and opens
+3. Menu bar icon → **Stop Notes**. Murmur transcribes the last bit, writes the summary and opens
    the notes, saved as `~/Documents/Murmur Meetings/2026-09-23 1530 Meeting.md`.
 
 What's in the file:
@@ -496,7 +501,7 @@ build/Murmur.app/Contents/MacOS/Murmur --snapshots /tmp/shots   # screenshot eve
 ```
 
 **Screenshot tests.** `--snapshots <folder>` opens every window and state (each Settings page,
-Library, Live Transcript, the menu's card, every pill state, Compose, Setup, the call offer and
+Library, Live Transcript, the menu bar panel, every pill state, Compose, Setup, both call banners and
 each widget size) with made-up data, starts nothing (no hotkey, microphone, models or network),
 saves each as a PNG with a `report.md`, and exits with 1 if any of them drew nothing. CI runs it on
 macOS 26 and 15 for every push; the PNGs are in the run's **screenshots-macos-26** and

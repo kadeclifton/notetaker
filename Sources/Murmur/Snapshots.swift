@@ -76,18 +76,19 @@ enum Snapshots {
         let live = MeetingLiveWindowController()
         controllers.append(live)
         await camera.shoot("live-transcript", live.showPreview(turns: sampleTurns, elapsed: 754, pending: 1))
+        await camera.shoot("live-transcript-warning", live.showPreview(turns: sampleTurns, elapsed: 1290, pending: 0,
+                                                                        warning: "Call audio stopped: the call app quit. Recording your mic only."))
 
-        // The menu's card, on the menu's own material.
-        for (name, status, color, today) in [("menu-card", "Ready", Color.green, "1,180 words today · 21 min saved"),
-                                             ("menu-card-attention", "Needs Attention", Color.orange, "Nothing dictated yet today")] {
-            let header = NSHostingView(rootView: MenuHeader(status: status, color: color, today: today, hints: controller.modeHints))
-            header.frame = NSRect(origin: .zero, size: header.fittingSize)
-            let material = NSVisualEffectView(frame: header.frame)
-            material.material = .menu
-            material.state = .active
-            material.addSubview(header)
-            await camera.shoot(name, makeWindow("Menu", header.fittingSize, content: material))
+        // The menu bar panel, in its real window: ready, recording a meeting, and needing attention.
+        let menu = MenuPanelController(actions: MenuActions())
+        controllers.append(menu)
+        for (name, state) in sampleMenuStates(hints: controller.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) }) {
+            menu.close()
+            menu.model.state = state
+            menu.open(under: nil)
+            await camera.shoot(name, menu.window)
         }
+        menu.close()
 
         await shootPill(camera)
 
@@ -106,7 +107,7 @@ enum Snapshots {
 
         let howTo = HowToWindowController()
         controllers.append(howTo)
-        howTo.show(hotkey: "fn", hasModes: true)
+        howTo.show(controller.howToContent)
         await camera.shoot("how-to", window(titled: "How to Use Murmur"))
 
         let setup = SetupWindowController(controller: controller)
@@ -114,12 +115,17 @@ enum Snapshots {
         setup.show()
         await camera.shoot("setup", window(titled: "Set up Murmur"))
 
-        let offer = CallOfferView(title: "Take notes for this call?",
-                                  message: "Looks like a call started in FaceTime. Murmur can transcribe it and write a summary when it ends. Let the others know.",
-                                  primary: "Take Notes", secondary: "Not Now", never: "Don't Ask Again",
-                                  accept: {}, later: {}, neverAction: {})
-        let offerView = NSHostingView(rootView: offer)
-        await camera.shoot("call-offer", makeWindow("Call", offerView.fittingSize, content: offerView))
+        let offers: [(String, CallOfferContent)] = [
+            ("call-offer", CallOfferContent.start(app: "FaceTime", icon: CallWatcher.icon(bundleID: "com.apple.FaceTime"))),
+            ("call-offer-stop", CallOfferContent(kind: .stop, title: "The call seems to be over",
+                                                 message: "Stop the meeting notes now and Murmur writes the summary.",
+                                                 primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again",
+                                                 icon: NSApp.applicationIconImage)),
+        ]
+        for (name, content) in offers {
+            let offerView = NSHostingView(rootView: CallOfferView(content: content, accept: {}, later: {}, neverAction: {}))
+            await camera.shoot(name, makeWindow("Call", offerView.fittingSize, content: offerView))
+        }
 
         await shootWidgets(camera)
     }
@@ -201,6 +207,40 @@ enum Snapshots {
     }
 
     // MARK: Sample data
+
+    static func sampleMenuStates(hints: [MenuState.Hint], now: Date = Date()) -> [(String, MenuState)] {
+        let recent = [
+            MenuState.Recent(id: UUID(), text: "Running 5 min late, start without me!", date: now.addingTimeInterval(-240), composed: false),
+            MenuState.Recent(id: UUID(), text: "Subject: Launch moves to the 14th. Hi Sam, the beta needs one more week.",
+                             date: now.addingTimeInterval(-3 * 3600), composed: true),
+            MenuState.Recent(id: UUID(), text: "Book the venue, draft the invite and confirm catering by Monday.",
+                             date: now.addingTimeInterval(-5 * 3600), composed: false),
+        ]
+        var ready = MenuState()
+        ready.hints = hints
+        ready.wordsToday = 1180
+        ready.minutesSavedToday = 21
+        ready.week = [320, 0, 860, 1240, 400, 980, 1180]
+        ready.recent = recent
+        ready.canUndo = true
+        ready.meetingShortcut = "⌃⌥M"
+
+        var meeting = ready
+        meeting.status = "Recording"
+        meeting.statusColor = Theme.recording
+        meeting.live = true
+        meeting.meeting = .recording(since: now.addingTimeInterval(-754), warning: nil)
+        meeting.update = .available(tag: "v0.3.1", highlights: ["Faster meeting summaries"], downloaded: true)
+
+        var attention = MenuState()
+        attention.status = "Needs Attention"
+        attention.statusColor = Theme.attention
+        attention.fix = .problem("Groq: the API key was not accepted. Check it in Settings → About → Open API Keys.")
+        attention.hints = hints
+        attention.meeting = .busy("Writing the summary…")
+        attention.working = true
+        return [("menu-ready", ready), ("menu-meeting", meeting), ("menu-attention", attention)]
+    }
 
     static func sampleConfig() -> Config {
         var config = Config()

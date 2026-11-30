@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// Everything Compose has written, with what was said, searchable and editable; and every
 /// meeting's notes, searchable and read-only.
@@ -153,6 +154,7 @@ struct LibraryView: View {
             detail
         }
         .frame(minWidth: 720, minHeight: 440)
+        .tint(Theme.accent)
     }
 
     // MARK: Sidebar

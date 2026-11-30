@@ -58,11 +58,11 @@ Also set System Settings → Keyboard → **Press 🌐 key to: Do Nothing**, so 
   a sentence with "scratch that" and nothing from it is typed.
 - **Snippets** (menu bar icon → Snippets, or Settings… → Snippets): say a phrase like "my email" on
   its own and saved text is typed instead. Or click one in the menu to type it.
-- **Recent** (menu bar icon) holds your last 10 dictations: click one to copy it again. If you
+- **Recent** (menu bar icon) shows your last dictations: click one to copy it again. If you
   finish talking while a list or button is selected rather than a text box, Murmur leaves the
   words on the clipboard instead of losing them; press ⌘V where you want them.
-- **Vocabulary** (menu bar icon → Add Word…) teaches it names and jargon it misspells.
-- **Fix a Word** (menu bar icon → Recent → Fix a Word…, or Settings… → Speech → Corrections): when it
+- **Vocabulary** (menu bar icon → Words → Add a Word…) teaches it names and jargon it misspells.
+- **Fix a Word** (menu bar icon → Words → Fix a Word…, or Settings… → Speech → Corrections): when it
   keeps writing something wrong ("cloud code"), say what it should be ("Claude Code") and it's fixed
   in every dictation and meeting from then on.
 - **Settings… → Speech → Speech recognition**: Whisper (the default), or on macOS 26 **Apple, built
@@ -107,8 +107,8 @@ smaller Compose model if writing feels slow.
 ## Updating
 
 When a new version is out, Murmur downloads it in the background and checks it comes from the same
-developer. Then the menu bar menu shows **An update is available** with **Restart to Update** just
-above Quit, and **What's New** lists what it brings: click Restart to Update and Murmur installs it and restarts. Settings,
+developer. Then the menu bar panel shows **Murmur vX is ready** with a **Restart** button, and the line under it
+says what's new: click Restart and Murmur installs it and restarts. Settings,
 models, the Compose Library and permissions carry over. **Settings… → About → Check for Updates** looks
 right away. (You can also download the new zip yourself and replace Murmur in Applications.)
 **Updates: Release or Beta** (same place): pick Beta to get new versions before everyone else.
