@@ -414,10 +414,10 @@ private struct GeneralTab: View {
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
                         if model.recordingHotkey {
-                            Button("Cancel") { model.cancelHotkeyRecording() }
+                            Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
                         } else {
-                            Button("Change…") { model.startHotkeyRecording() }
-                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") } }
+                            Button("Change…") { model.startHotkeyRecording() }.themeFont(.body)
+                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") }.themeFont(.body) }
                         }
                     }
                 }
@@ -468,7 +468,6 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -590,7 +589,6 @@ private struct SpeechTab: View {
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
     }
 
     private static let unloadChoices: [Double] = [5, 15, 30, 0]
@@ -713,10 +711,10 @@ private struct ShortcutField: View {
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
-                    Button("Cancel") { model.cancelHotkeyRecording() }
+                    Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
                 } else {
-                    Button("Change…") { model.startRecording(target) }
-                    if name != nil { Button("Turn Off") { model.clearShortcut(target) } }
+                    Button("Change…") { model.startRecording(target) }.themeFont(.body)
+                    if name != nil { Button("Turn Off") { model.clearShortcut(target) }.themeFont(.body) }
                 }
             }
         }
@@ -782,7 +780,6 @@ private struct WritingTab: View {
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -841,19 +838,16 @@ private struct SnippetsTab: View {
                 }
                 ForEach($model.snippets) { $draft in
                     HStack(alignment: .center, spacing: Theme.Space.m) {
-                        // Plain, in the same box as the editor beside it: the system's rounded
-                        // field is gray on macOS 15 and white on 26, the editor white on both.
                         TextField("my email", text: $draft.say)
                             .textFieldStyle(.plain)
-                            .themeFont(.body)
                             .labelsHidden()
-                            .padding(.horizontal, Theme.Space.s)
-                            .padding(.vertical, Theme.Space.xs)
+                            .padding(.horizontal, Theme.Space.s - 2)
+                            .padding(.top, Theme.Space.xs + 2)
+                            .frame(width: 150, height: 48, alignment: .topLeading)
                             .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
                                 .fill(Color(nsColor: .textBackgroundColor)))
                             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
                                 .strokeBorder(Theme.stroke, lineWidth: 1))
-                            .frame(width: 150)
                             .accessibilityLabel("Phrase to say")
                         TextEditor(text: $draft.insert)
                             .themeFont(.body)
@@ -898,7 +892,6 @@ private struct SnippetsTab: View {
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -939,7 +932,6 @@ private struct MeetingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -1020,13 +1012,13 @@ private struct AboutTab: View {
             Section {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Button("Remove Murmur…", role: .destructive) { confirmRemove = true }
+                        .tint(Theme.errorText)
                         .foregroundStyle(Theme.errorText)
                     Text("Deletes Murmur, its settings, API keys, speech models and permissions.").captionStyle()
                 }
             }
         }
         .formStyle(.grouped)
-        .buttonStyle(TextSizedButtonStyle())
         .confirmationDialog("Remove Murmur from this Mac?", isPresented: $confirmRemove) {
             Button("Remove Murmur", role: .destructive) { c.removeMurmur() }
         } message: {

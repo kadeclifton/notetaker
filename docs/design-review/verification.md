@@ -86,17 +86,7 @@ inactive windows, gray prominent buttons, and always-on scroll bars.
 Looked right and unchanged: compose, compose-narrow, live-transcript(-warning), all five widgets,
 settings-speech, settings-meetings, and the check-* calibration images.
 
-## Fixes for the new issues (on `claude/screenshot-review`, to be checked in the next CI run)
+## Fixes
 
-1. + 2. + 7. `MenuPanel.swift`: `open()` measured `fittingSize` before SwiftUI had applied the
-   new state or text size, so the panel kept the previous size (which is why menu-meeting scrolled
-   and Larger came out 350pt tall). It now calls `fitContent()` once the panel is up, and re-measures
-   on the next run-loop turn. `ViewThatFits` tries full → without HintsGrid → scrolling, and
-   `UpdateBanner` is pinned above the footer, outside the scroll view.
-3. `Design.swift` `TextSizedButtonStyle` (a `PrimitiveButtonStyle` that wraps `Button(configuration)`
-   with the theme font and control size), applied to every Settings `Form`.
-4. `LibraryWindow.swift`: `makeFirstResponder(nil)` after showing, and again on the next turn if a
-   text field has taken focus.
-5. `InlineMessage` renders inline Markdown when the text has backticks, so the commands show as code.
-6. Snippets phrase field: plain field in the same box as the editor. Library empty state: the
-   message is capped at 300pt wide.
+All of the new issues above (and the red Remove button, the How-to grid and the Library naming) are
+addressed in commit `5a982ad` on PR #30's branch. Check them in its next CI screenshots.

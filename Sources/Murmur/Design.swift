@@ -185,27 +185,6 @@ extension View {
     }
 }
 
-/// The system button, with its label at the Text Size picked in Settings. On macOS 26 a grouped
-/// Form draws its buttons in a font of its own, so the size set at the window's root never reaches
-/// them; setting it on the button itself does.
-struct TextSizedButtonStyle: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SizedButton(configuration: configuration)
-    }
-
-    private struct SizedButton: View {
-        let configuration: PrimitiveButtonStyleConfiguration
-        @Environment(\.textScale) private var scale
-
-        var body: some View {
-            // Button(configuration) keeps the style around it (the system's), only the label grows.
-            Button(configuration)
-                .themeFont(.body)
-                .controlSize(scale > 1.2 ? .large : .regular)
-        }
-    }
-}
-
 /// A row that lights up under the pointer, like a menu item, and responds the moment it is pressed.
 struct RowButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = Theme.Radius.control
@@ -351,21 +330,16 @@ struct InlineMessage: View {
 
     var body: some View {
         Label {
-            Text(styled).fixedSize(horizontal: false, vertical: true)
+            // Messages may carry `code` (a command to run): shown in the monospaced font.
+            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                 ?? AttributedString(text))
+                .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: symbol)
         }
         .themeFont(.caption)
         .foregroundStyle(color)
         .textSelection(.enabled)
-    }
-
-    /// Messages from MurmurCore set commands in `backticks`: show those as code, not as backticks.
-    private var styled: AttributedString {
-        guard text.contains("`"),
-              let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        else { return AttributedString(text) }
-        return parsed
     }
 
     private var symbol: String {
