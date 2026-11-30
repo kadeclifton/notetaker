@@ -270,18 +270,19 @@ struct CallOfferView: View {
                 .help("Close")
                 .accessibilityLabel("Close")
             }
-            HStack(spacing: Theme.Space.s) {
-                Button(content.never, action: neverAction)
-                    .buttonStyle(.borderless)
-                    .themeFont(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-                Spacer()
-                Button(content.secondary, action: later)
-                    .controlSize(.regular)
-                Button(content.primary, action: accept)
-                    .buttonStyle(.borderedProminent)
-                    .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
-                    .controlSize(.regular)
+            // One row when everything fits; otherwise the two answers keep their full labels and
+            // "Don't Ask Again" moves to a line of its own.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.Space.s) {
+                    neverButton
+                    Spacer(minLength: Theme.Space.s)
+                    answers
+                }
+                VStack(alignment: .trailing, spacing: Theme.Space.s) {
+                    answers
+                    neverButton
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.leading, 36 + Theme.Space.m)
         }
@@ -291,6 +292,27 @@ struct CallOfferView: View {
         .onHover(perform: hovering)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(content.title)
+    }
+
+    private var neverButton: some View {
+        Button(content.never, action: neverAction)
+            .buttonStyle(.borderless)
+            .themeFont(.caption)
+            .foregroundStyle(Theme.secondaryText)
+            .fixedSize()
+    }
+
+    private var answers: some View {
+        HStack(spacing: Theme.Space.s) {
+            Button(content.secondary, action: later)
+                .controlSize(.regular)
+                .fixedSize()
+            Button(content.primary, action: accept)
+                .buttonStyle(.borderedProminent)
+                .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
+                .controlSize(.regular)
+                .fixedSize()
+        }
     }
 }
 

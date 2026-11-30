@@ -212,8 +212,8 @@ struct SetupView: View {
                     }
                 } else {
                     step(done: model.whisperInstalled, title: "Install whisper.cpp",
-                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs  "
-                            + Homebrew.whisperCommand + "  (a minute or two). This step ticks itself when it's done.") {
+                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs `"
+                            + Homebrew.whisperCommand + "` (a minute or two). This step ticks itself when it's done.") {
                         Button("Install in Terminal") { actions.installInTerminal(homebrewInstalled: true) }
                         Button("Copy Command") { actions.copyInstallCommand(homebrewInstalled: true) }
                     }
@@ -269,8 +269,9 @@ struct SetupView: View {
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text("Install Ollama (brew install ollama, then ollama serve) and run  ollama pull qwen3:4b  for cleanup and  ollama pull \(LocalLLM.suggestedComposeModel())  for compose. On an 8 GB Mac, qwen3:4b alone.")
+                    Self.withCode("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, qwen3:4b alone.")
                         .captionStyle()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -319,14 +320,17 @@ struct SetupView: View {
         .padding(.bottom, 4)
     }
 
-    @ViewBuilder
+    /// The choice of model sits inside the step's card, and stays there once one is downloaded, to switch.
     private var modelStep: some View {
         step(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
              detail: model.modelInstalled
                 ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
-                : "Stays on this Mac. Nothing you say is uploaded.") {
-            EmptyView()
-        }
+                : "Stays on this Mac. Nothing you say is uploaded.",
+             buttons: { EmptyView() },
+             more: { modelChoice })
+    }
+
+    private var modelChoice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("", selection: $choice) {
                 ForEach(WhisperModelOption.catalog) { option in
@@ -353,14 +357,22 @@ struct SetupView: View {
                     actions.download(choice)
                 }
                 .disabled(model.modelInstalled && choice == model.currentModel)
+                .controlSize(.small)
             }
         }
-        .padding(.leading, 30)
+        .padding(.top, Theme.Space.xs)
     }
 
     /// A step as a card: a green check once done, a ring until then, with the buttons that do it.
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
+        step(done: done, title: title, detail: detail, buttons: buttons, more: { EmptyView() })
+    }
+
+    /// The same, with `more` below the detail whether or not the step is done.
+    private func step<Buttons: View, More: View>(done: Bool, title: String, detail: String,
+                                                 @ViewBuilder buttons: () -> Buttons,
+                                                 @ViewBuilder more: () -> More) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
@@ -369,10 +381,11 @@ struct SetupView: View {
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).themeFont(.headline)
-                Text(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
+                Self.withCode(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
+                more()
             }
             Spacer(minLength: 0)
         }
@@ -380,6 +393,18 @@ struct SetupView: View {
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
         .animation(.easeOut(duration: 0.2), value: done)
+    }
+
+    /// Text with the commands in `backticks` set in monospace, so they read as something to type
+    /// rather than as words with stray double spaces.
+    static func withCode(_ text: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var styled = try? AttributedString(markdown: text, options: options) else { return Text(text) }
+        // SwiftUI sets code runs in monospace at the surrounding size; full-strength color sets
+        // them off from the gray caption around them.
+        let code = styled.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
+        for range in code { styled[range].foregroundColor = .primary }
+        return Text(styled)
     }
 }
 /// Homebrew, which provides whisper.cpp.

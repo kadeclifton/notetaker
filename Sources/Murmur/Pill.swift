@@ -352,9 +352,14 @@ struct PillView: View {
                 Text(text).lineLimit(1).frame(maxWidth: 440)
 
             case let .message(text, isError):
-                Image(systemName: isError ? "exclamationmark.triangle.fill" : "xmark.circle.fill")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isError ? Color.yellow : Self.secondary)
+                if isError {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.multicolor)
+                } else {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Self.secondary)
+                }
                 Text(text).lineLimit(1).truncationMode(.tail).frame(maxWidth: 440)
 
             case let .done(text):
@@ -391,15 +396,18 @@ struct PillView: View {
     }
 }
 
-/// Liquid Glass on macOS 26; before that, the dark frosted material of the system's own HUDs.
+/// Dark-tinted Liquid Glass on macOS 26; before that, the dark frosted material of the system's own HUDs.
 private struct PillSurface: ViewModifier {
     let height: CGFloat
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
+            // Tinted dark, like the HUD on earlier versions: the pill reads the same over any
+            // wallpaper, and its white text and bars always have contrast.
             content
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(.regular.tint(Color.black.opacity(0.5)), in: Capsule())
+                .environment(\.colorScheme, .dark)
         } else {
             frosted(content)
         }
@@ -449,13 +457,19 @@ private struct HUDMaterial: NSViewRepresentable {
     }
 }
 
-/// The red recording light, breathing gently (still with Reduce Motion).
+/// The red recording light, breathing gently between full and 65%, so it never fades to a
+/// smudge (still with Reduce Motion).
 private struct RecordingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
     var body: some View {
-        Image(systemName: "circle.fill")
-            .font(.system(size: 8))
-            .foregroundStyle(.red)
-            .symbolEffect(.pulse, options: .repeating)
+        Circle()
+            .fill(Theme.recording)
+            .frame(width: 8, height: 8)
+            .opacity(dim ? 0.65 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+            .onAppear { if !reduceMotion { dim = true } }
             .accessibilityHidden(true)
     }
 }
@@ -490,11 +504,11 @@ private struct Waveform: View {
                 let rect = CGRect(x: CGFloat(index) * (Self.bar + Self.gap), y: (size.height - height) / 2,
                                   width: Self.bar, height: height)
                 context.opacity = Self.fade(index: index, count: levels.count)
-                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .foreground)
+                // An explicit color: under Liquid Glass `.foreground` drew nothing visible.
+                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .color(.white))
             }
         }
         .frame(width: CGFloat(levels.count) * (Self.bar + Self.gap) - Self.gap, height: 16)
-        .foregroundStyle(.primary)
         .accessibilityHidden(true)
     }
 
@@ -515,8 +529,7 @@ private struct Waveform: View {
 /// Murmur's own 13 bars, a ripple running through them while it works. Still with Reduce Motion.
 private struct ThinkingBars: View {
     var body: some View {
-        BrandBars(height: 16, fill: .foreground, animating: true)
-            .foregroundStyle(.primary)
+        BrandBars(height: 16, fill: .color(.white), animating: true)
     }
 }
 
@@ -539,6 +552,8 @@ private struct ModeTag: View {
         case .clean, .compose, .edit:
             Text(mode.title)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)

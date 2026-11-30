@@ -335,6 +335,8 @@ public struct BrandBars: View {
         case brand
         /// Whatever the foreground style is (white on a colored tile, the label color in a menu).
         case foreground
+        /// One fixed color. For Liquid Glass, where `.foreground` can resolve to nothing visible.
+        case color(Color)
     }
 
     let height: CGFloat
@@ -391,6 +393,8 @@ public struct BrandBars: View {
                                                     startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
         case .foreground:
             canvas.fill(path, with: .foreground)
+        case let .color(color):
+            canvas.fill(path, with: .color(color))
         }
     }
 }

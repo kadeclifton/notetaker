@@ -130,6 +130,8 @@ final class MenuModel: ObservableObject {
 struct MenuPanelView: View {
     let state: MenuState
     let actions: MenuActions
+    /// False when the panel scrolls: the footer is then pinned below the scrolling part instead.
+    var includesFooter = true
     @Environment(\.textScale) private var textScale
     @Environment(\.menuHighlight) private var highlight
 
@@ -145,8 +147,10 @@ struct MenuPanelView: View {
             if state.enabled && !state.hints.isEmpty { HintsGrid(hints: state.hints) }
             RecentList(state: state, actions: actions)
             if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
-            Divider().padding(.horizontal, -4)
-            MenuFooter(state: state, actions: actions)
+            if includesFooter {
+                Divider().padding(.horizontal, -4)
+                MenuFooter(state: state, actions: actions)
+            }
         }
         .padding(Theme.Space.l)
         .frame(width: Self.width * textScale)
@@ -164,6 +168,8 @@ struct MenuPanelView: View {
                 .help(state.enabled ? "Turn dictation off (⌘E)" : "Turn dictation on (⌘E)")
             MeetingTile(meeting: state.meeting, shortcut: state.meetingShortcut, actions: actions)
         }
+        // Both tiles as tall as the taller one.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -192,7 +198,11 @@ private struct FixBanner: View {
         Button(action: action) {
             HStack(spacing: Theme.Space.s) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attentionText)
-                Text(text).themeFont(.callout).lineLimit(2).multilineTextAlignment(.leading)
+                Text(text)
+                    .themeFont(.callout)
+                    .lineLimit(4)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondaryText)
             }
@@ -226,7 +236,7 @@ private struct ToggleTile: View {
     var body: some View {
         Button(action: action) {
             TileBody(symbol: symbol, on: on, color: color) {
-                Text(title).themeFont(.headline)
+                TileTitle(title)
                 Text(subtitle).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
         }
@@ -264,8 +274,19 @@ private struct TileBody<Lines: View>: View {
             Spacer(minLength: 0)
         }
         .padding(Theme.Space.s + 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .cardBackground()
+    }
+}
+
+/// A tile's title on one line: "Meeting Notes" shrinks a little rather than wrapping, so both
+/// tiles keep the same shape.
+private struct TileTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).themeFont(.headline).lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 
@@ -281,7 +302,7 @@ private struct MeetingTile: View {
         case .idle:
             Button(action: actions.startMeeting) {
                 TileBody(symbol: "record.circle", on: false, color: Theme.recording) {
-                    Text("Meeting Notes").themeFont(.headline)
+                    TileTitle("Meeting Notes")
                     Text(shortcut.map { "Start · \($0)" } ?? "Start").themeFont(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
@@ -292,14 +313,19 @@ private struct MeetingTile: View {
             .accessibilityLabel("Start Meeting Notes")
         case let .busy(status):
             TileBody(symbol: "hourglass", on: false, color: .gray, busy: true) {
-                Text("Meeting Notes").themeFont(.headline)
-                Text(status).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                TileTitle("Meeting Notes")
+                // "Writing the summary…" in full: two lines rather than cut off.
+                Text(status)
+                    .themeFont(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
         case let .recording(since, _):
             Button(action: actions.stopMeeting) {
                 TileBody(symbol: "stop.fill", on: true, color: Theme.recording) {
-                    Text("Stop Notes").themeFont(.headline)
+                    TileTitle("Stop Notes")
                     Text(since, style: .timer).themeFont(.caption).monospacedDigit().foregroundStyle(Theme.secondaryText)
                 }
             }
@@ -369,7 +395,8 @@ private struct TodayCard: View {
                 }
             }
             Spacer(minLength: 8)
-            WeekBars(week: state.week)
+            // Seven empty stubs would read as a page indicator; show the week once there is one.
+            if state.week.contains(where: { $0 > 0 }) { WeekBars(week: state.week) }
         }
         .padding(Theme.Space.m)
         .cardBackground()
@@ -717,6 +744,9 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
+        // The size above can predate SwiftUI laying out a state set just before opening; measure
+        // again once it has, so the panel never opens scrolled with room to spare.
+        fitContent()
     }
 
     /// The content changed while open (a meeting started, a dictation went in): fit it, keeping the top edge.
@@ -756,10 +786,14 @@ struct MenuPanelRoot: View {
 
     var body: some View {
         // On a short screen the window is capped, and the panel scrolls rather than being cut off.
+        // The footer (Library, Settings, Quit…) stays in view below the scrolling part.
         ViewThatFits(in: .vertical) {
             MenuPanelView(state: model.state, actions: actions)
-            ScrollView { MenuPanelView(state: model.state, actions: actions) }
-                .scrollIndicators(.automatic)
+            VStack(spacing: 0) {
+                ScrollView { MenuPanelView(state: model.state, actions: actions, includesFooter: false) }
+                    .scrollIndicators(.automatic)
+                PinnedMenuFooter(state: model.state, actions: actions)
+            }
         }
         .panelSurface()
         .followsTextSize()
@@ -768,6 +802,22 @@ struct MenuPanelRoot: View {
         .onContinuousHover { _ in
             if model.highlighted != nil { model.highlighted = nil }
         }
+    }
+}
+
+/// The footer under a scrolling panel, at the panel's width and padding.
+private struct PinnedMenuFooter: View {
+    let state: MenuState
+    let actions: MenuActions
+    @Environment(\.textScale) private var textScale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Divider().padding(.horizontal, -4)
+            MenuFooter(state: state, actions: actions)
+        }
+        .padding([.horizontal, .bottom], Theme.Space.l)
+        .frame(width: MenuPanelView.width * textScale)
     }
 }
 

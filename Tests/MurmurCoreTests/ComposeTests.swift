@@ -245,8 +245,10 @@ final class LibraryTests: XCTestCase {
         var bullets = entry()
         bullets.text = "## Plan for the offsite in October with the whole team\n- a"
         XCTAssertEqual(bullets.title, "Plan for the offsite in October with the…")
-        bullets.text = "Subject: Launch\n\n**Heads up** on dates"
-        XCTAssertEqual(bullets.title, "Heads up on dates")
+        bullets.text = "Subject: Launch moves to the 14th\n\nHi Sam,"
+        XCTAssertEqual(bullets.title, "Launch moves to the 14th", "an email: its subject")
+        bullets.text = "Subject:\n\n**Heads up** on dates"
+        XCTAssertEqual(bullets.title, "Heads up on dates", "an empty subject is skipped")
         bullets.text = ""
         XCTAssertEqual(bullets.title, "so um tell sam the launch moves to…", "unwritten: from what was said")
     }
