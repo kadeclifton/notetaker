@@ -3,6 +3,9 @@ import AppKit
 import SwiftUI
 import MurmurWidgetViews
 
+// The app's shared pieces, built on Theme (Sources/MurmurWidgetViews/Theme.swift). Every control
+// here has all its states: rest, hover, pressed, keyboard focus and disabled.
+
 /// A floating surface: Liquid Glass on macOS 26, the system's menu material before that, cut to a
 /// rounded rectangle with a hairline edge. For the menu bar panel and the call banner.
 struct PanelSurface: ViewModifier {
@@ -25,7 +28,7 @@ struct PanelSurface: ViewModifier {
         content
             .background(VisualEffectBackground(material: material, cornerRadius: cornerRadius))
             .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                .strokeBorder(Theme.stroke, lineWidth: 0.5))
     }
 }
 
@@ -33,6 +36,17 @@ extension View {
     func panelSurface(cornerRadius: CGFloat = Theme.Radius.panel,
                       material: NSVisualEffectView.Material = .menu) -> some View {
         modifier(PanelSurface(cornerRadius: cornerRadius, material: material))
+    }
+
+    /// A card on the window: the quiet fill and a hairline, at the card radius.
+    func cardBackground(_ fill: Color = Theme.fillCard, radius: CGFloat = Theme.Radius.card) -> some View {
+        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 0.5))
+    }
+
+    /// Secondary text at the caption size: details and explanations.
+    func captionStyle() -> some View {
+        font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
     }
 }
 
@@ -69,7 +83,8 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
-/// A colored dot and a word: "Ready", "Recording", "Needs Attention".
+/// A colored dot and a word: "Ready", "Recording", "Needs Attention". The word is in the label
+/// color, so it reads at full contrast whatever the state's color.
 struct StatusBadge: View {
     let text: String
     let color: Color
@@ -80,19 +95,19 @@ struct StatusBadge: View {
             Circle()
                 .fill(color)
                 .frame(width: 7, height: 7)
-                .shadow(color: color.opacity(0.6), radius: pulsing ? 3 : 0)
                 .breathing(pulsing)
-            Text(text).font(.system(size: 11, weight: .semibold))
+            Text(text).font(Theme.TypeScale.captionStrong)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, 3)
-        .background(Capsule().fill(color.opacity(0.14)))
+        .background(Capsule().fill(color.opacity(0.16)))
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Status: \(text)")
     }
 }
 
 private extension View {
-    /// A gentle breathing, for "recording"; still with Reduce Motion.
+    /// A gentle breathing, for "recording". Still with Reduce Motion.
     @ViewBuilder
     func breathing(_ on: Bool) -> some View {
         if on { modifier(Breathing()) } else { self }
@@ -130,9 +145,24 @@ struct IconTile: View {
     }
 }
 
+/// The keyboard focus ring for custom controls, drawn inside their shape. The system ring is
+/// turned off for them so there is exactly one.
+private struct FocusRing: ViewModifier {
+    let radius: CGFloat
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.focusRing, lineWidth: 2)
+                .opacity(focused ? 1 : 0))
+            .focusEffectDisabled()
+    }
+}
+
 /// A row that lights up under the pointer, like a menu item, and responds the moment it is pressed.
 struct RowButtonStyle: ButtonStyle {
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = Theme.Radius.control
 
     func makeBody(configuration: Configuration) -> some View {
         RowBody(configuration: configuration, cornerRadius: cornerRadius)
@@ -143,19 +173,90 @@ struct RowButtonStyle: ButtonStyle {
         let cornerRadius: CGFloat
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
 
         var body: some View {
             configuration.label
                 .contentShape(Rectangle())
                 .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill))
+                .modifier(FocusRing(radius: cornerRadius, focused: isFocused))
                 .onHover { hovering = $0 }
-                .opacity(isEnabled ? 1 : 0.45)
+                .opacity(isEnabled ? 1 : 0.4)
+                .motion(Theme.Motion.quick, value: hovering)
         }
 
         private var fill: Color {
             guard isEnabled else { return .clear }
-            if configuration.isPressed { return Color.primary.opacity(0.14) }
-            return hovering ? Color.primary.opacity(0.08) : .clear
+            if configuration.isPressed { return Theme.fillPressed }
+            return hovering ? Theme.fillHover : .clear
+        }
+    }
+}
+
+/// A Control Center module: lifts a little under the pointer and presses in at once.
+struct TileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TileBodyStyle(configuration: configuration)
+    }
+
+    private struct TileBodyStyle: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(Color.primary.opacity(hovering && isEnabled ? 0.04 : 0)))
+                .modifier(FocusRing(radius: Theme.Radius.card, focused: isFocused))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(isEnabled ? 1 : 0.4)
+                .onHover { hovering = $0 }
+                .motion(Theme.Motion.quick, value: configuration.isPressed)
+                .motion(Theme.Motion.quick, value: hovering)
+        }
+    }
+}
+
+/// A capsule choice, like a segmented control's segment that stands alone: filled with the accent
+/// when chosen, a quiet fill otherwise, a little stronger under the pointer.
+struct ChipButtonStyle: ButtonStyle {
+    let chosen: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ChipBody(configuration: configuration, chosen: chosen)
+    }
+
+    private struct ChipBody: View {
+        let configuration: ButtonStyleConfiguration
+        let chosen: Bool
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .font(Theme.TypeScale.callout)
+                .fontWeight(chosen ? .semibold : .regular)
+                .foregroundStyle(chosen ? Color.white : Color.primary)
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(fill))
+                .overlay(Capsule().strokeBorder(Theme.focusRing, lineWidth: 2).opacity(isFocused ? 1 : 0))
+                .contentShape(Capsule())
+                .focusEffectDisabled()
+                .opacity(isEnabled ? 1 : 0.4)
+                .onHover { hovering = $0 }
+                .motion(Theme.Motion.quick, value: hovering)
+                .motion(Theme.Motion.quick, value: chosen)
+        }
+
+        private var fill: Color {
+            if chosen { return configuration.isPressed ? Theme.accent.opacity(0.85) : Theme.accent }
+            if configuration.isPressed { return Theme.fillPressed }
+            return hovering && isEnabled ? Theme.fillHover : Theme.fillCard
         }
     }
 }
@@ -167,10 +268,63 @@ struct GroupLabel: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 10, weight: .semibold))
+            .font(Theme.TypeScale.label)
             .tracking(0.6)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
+            .accessibilityLabel(title)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// What an empty list says: an icon, a line, and what to do. Small enough to sit inside a card.
+struct InlineEmptyState: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.secondaryText)
+                .accessibilityHidden(true)
+            Text(text).captionStyle().fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Theme.Space.xs)
+    }
+}
+
+/// A one-line problem: the icon and the message in the state's text color.
+struct InlineMessage: View {
+    enum Kind { case error, warning, success }
+    let kind: Kind
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(Theme.TypeScale.caption)
+        .foregroundStyle(color)
+        .textSelection(.enabled)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .error: return "xmark.octagon.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .success: return "checkmark.circle.fill"
+        }
+    }
+
+    private var color: Color {
+        switch kind {
+        case .error: return Theme.errorText
+        case .warning: return Theme.attentionText
+        case .success: return Theme.readyText
+        }
     }
 }
 #endif

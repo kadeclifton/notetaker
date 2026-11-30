@@ -154,22 +154,23 @@ private struct PageHeader: View {
     let tab: SettingsTab
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Theme.Space.xs + 2) {
             if tab == .about {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64).accessibilityHidden(true)
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             } else {
-                SettingsIcon(tab: tab, size: 48)
+                SettingsIcon(tab: tab, size: 40)
             }
-            Text(tab.rawValue).font(.title2.weight(.semibold))
+            Text(tab.rawValue).font(Theme.TypeScale.title)
             Text(tab.subtitle)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(Theme.TypeScale.callout)
+                .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, Theme.Space.xs)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -359,7 +360,7 @@ private struct SettingsView: View {
                 }
                 .listStyle(.sidebar)
                 .overlay {
-                    if matches.isEmpty { Text("No Results").foregroundStyle(.secondary) }
+                    if matches.isEmpty { Text("No Results").foregroundStyle(Theme.secondaryText) }
                 }
             }
             .frame(width: 210)
@@ -414,12 +415,12 @@ private struct GeneralTab: View {
                     }
                 }
                 if let message = model.hotkeyMessage {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Text(message).captionStyle()
                 } else {
                     Text(c.hasModes
                          ? "Hold to talk, double-tap for hands-free. Add ⌃ to clean up, ⌃⌥ to compose."
                          : "A shortcut hotkey dictates only; pick a single modifier like fn or right ⌥ to get clean-up and compose too.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
                 if c.hasModes {
                     Toggle("Clean up plain \(c.hotkeyDescription) too", isOn: Binding(
@@ -437,7 +438,7 @@ private struct GeneralTab: View {
                 Toggle("Dictation on", isOn: Binding(get: { c.enabled }, set: { c.enabled = $0 }))
                 Toggle("Launch at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { on in _ = try? LoginItem.set(on) }))
                 if LoginItem.needsApproval {
-                    Text("Approve Murmur in System Settings → General → Login Items.").font(.caption).foregroundStyle(.orange)
+                    InlineMessage(kind: .warning, text: "Approve Murmur in System Settings → General → Login Items.")
                 }
                 Toggle("Sounds", isOn: Binding(get: { c.config.feedback.sounds }, set: { on in
                     c.editSettings("feedback", "sounds", json: on ? "true" : "false") { $0.feedback.sounds == on }
@@ -480,7 +481,7 @@ private struct SpeechTab: View {
                     if c.speechEngine == .openai { Text("OpenAI").tag(TranscriptionEngine.openai) }
                 }
                 Text(Self.engineNote(c.speechEngine, appleAvailable: SystemSpeech.isAvailable))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 Picker("Language", selection: Binding(get: { c.speechLanguage }, set: { c.setSpeechLanguage($0) })) {
                     if !SpeechLanguage.choices.contains(where: { $0.code == c.speechLanguage }) {
                         Text(c.speechLanguage).tag(c.speechLanguage)
@@ -489,7 +490,7 @@ private struct SpeechTab: View {
                 }
                 if SpeechLanguage.needsMultilingualModel(c.speechLanguage), c.usesLocalWhisper {
                     Text("Fastest and Balanced understand English only, so other languages use Most accurate.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
                 if c.usesLocalWhisper {
                     Picker("Speech model", selection: Binding(
@@ -520,7 +521,7 @@ private struct SpeechTab: View {
                         Text(c.unloadAfterMinutes > 0
                              ? "The speech model uses memory while loaded. It loads again when you press \(c.hotkeyDescription), so the first dictation after a break is about a second slower."
                              : "The speech model stays loaded while Murmur runs: every dictation starts instantly, and it keeps using memory.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .captionStyle()
                     }
                 }
                 LabeledContent("Transcription", value: c.transcriberName)
@@ -528,10 +529,13 @@ private struct SpeechTab: View {
             }
             Section("Vocabulary") {
                 Text("Names and jargon Whisper keeps getting wrong, spelled the way they should appear.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 HStack {
                     TextField("Add a word", text: $newWord).onSubmit(add)
                     Button("Add", action: add).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if c.vocabulary.isEmpty {
+                    InlineEmptyState(symbol: "character.book.closed", text: "No words yet. Add a name or term above, spelled the way it should appear.")
                 }
                 ForEach(c.vocabulary, id: \.self) { word in
                     HStack {
@@ -545,18 +549,21 @@ private struct SpeechTab: View {
             }
             Section("Corrections") {
                 Text("Words it keeps getting wrong, fixed in every dictation and meeting: \u{201C}cloud code\u{201D} → \u{201C}Claude Code\u{201D}.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 HStack {
                     TextField("It writes", text: $newHeard).accessibilityLabel("What it writes")
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: "arrow.right").foregroundStyle(Theme.secondaryText).accessibilityHidden(true)
                     TextField("Should be", text: $newWrite).accessibilityLabel("What it should be").onSubmit(addCorrection)
                     Button("Add", action: addCorrection)
                         .disabled(newHeard.trimmingCharacters(in: .whitespaces).isEmpty || newWrite.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                if c.corrections.isEmpty {
+                    InlineEmptyState(symbol: "character.cursor.ibeam", text: "No corrections yet. Add what it writes and what it should be.")
+                }
                 ForEach(c.corrections, id: \.self) { correction in
                     HStack {
-                        Text(correction.heard).foregroundStyle(.secondary)
-                        Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(correction.heard).foregroundStyle(Theme.secondaryText)
+                        Image(systemName: "arrow.right").foregroundStyle(Theme.secondaryText).accessibilityHidden(true)
                         Text(correction.write)
                         Spacer()
                         Button { c.removeCorrection(correction) } label: { Image(systemName: "minus.circle") }
@@ -610,17 +617,25 @@ private struct StatsSection: View {
         let quarter = controller.stats.summary(lastDays: UsageStats.keepDays)
         let days = WidgetSnapshot.make(stats: controller.stats, lastMeeting: nil, meetingStarted: nil, hotkey: "").week.map(\.words)
         Section("Your dictation") {
-            HStack(alignment: .bottom, spacing: 10) {
-                StatTile(value: today.words.formatted(), label: "words today")
-                StatTile(value: week.words.formatted(), label: "this week")
-                StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
-                Spacer(minLength: 4)
-                WeekBars(week: days, height: 40)
+            // Wide: the three numbers and the week; narrower: the numbers; narrowest: one under another.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: Theme.Space.m) {
+                    tiles(today: today, week: week, quarter: quarter)
+                    Spacer(minLength: Theme.Space.xs)
+                    WeekBars(week: days, height: 40)
+                }
+                HStack(alignment: .bottom, spacing: Theme.Space.m) {
+                    tiles(today: today, week: week, quarter: quarter)
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    tiles(today: today, week: week, quarter: quarter)
+                }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, Theme.Space.xs)
             HStack {
                 Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute. Counted on this Mac only.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 Spacer()
                 Button("Reset") { confirmReset = true }.controlSize(.small)
             }
@@ -628,6 +643,13 @@ private struct StatsSection: View {
         .confirmationDialog("Reset your dictation stats?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) { controller.resetStats() }
         }
+    }
+
+    @ViewBuilder
+    private func tiles(today: UsageStats.Summary, week: UsageStats.Summary, quarter: UsageStats.Summary) -> some View {
+        StatTile(value: today.words.formatted(), label: "words today")
+        StatTile(value: week.words.formatted(), label: "this week")
+        StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
     }
 
     /// "45 min", "3 h 20 min".
@@ -644,11 +666,11 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(Theme.TypeScale.display)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).captionStyle()
         }
         .frame(minWidth: 84, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -670,7 +692,7 @@ private struct ShortcutField: View {
             HStack {
                 Text(listening ? "Press keys…" : (name ?? "Off"))
                     .font(.system(.body, design: .rounded).weight(.semibold))
-                    .foregroundStyle(name == nil && !listening ? Color.secondary : Color.primary)
+                    .foregroundStyle(name == nil && !listening ? Theme.secondaryText : Color.primary)
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Theme.accent.opacity(listening ? 0.28 : 0.14)))
                 if listening {
@@ -682,8 +704,8 @@ private struct ShortcutField: View {
             }
         }
         Text(listening ? (model.shortcutMessage ?? note) : note)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(Theme.TypeScale.caption)
+            .foregroundStyle(Theme.secondaryText)
     }
 }
 
@@ -720,7 +742,7 @@ private struct WritingTab: View {
                         }
                     }
                     Text("Automatic picks the best one that fits this Mac. Pick a smaller one if writing feels slow.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
                 if let suggestion = c.composeSuggestion {
                     HStack {
@@ -760,7 +782,7 @@ private struct NeuralEngineRow: View {
                     Text(controller.neuralEngineOn
                          ? "The speech encoder runs on the Neural Engine, leaving the GPU free."
                          : "Runs the speech encoder on Apple's Neural Engine: less GPU and battery. A \(option.coreMLMegabytes) MB download; the first load takes a minute or two.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
             }
             switch installer.state {
@@ -769,7 +791,7 @@ private struct NeuralEngineRow: View {
             case .unpacking:
                 ProgressView("Unpacking…")
             case let .failed(message):
-                Text(message).font(.caption).foregroundStyle(.red)
+                InlineMessage(kind: .error, text: message)
             case .idle:
                 EmptyView()
             }
@@ -785,10 +807,10 @@ private struct SnippetsTab: View {
             PageHeader(tab: .snippets)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quinary))
             Text("Say the phrase on its own, and the text is inserted instead. Say \u{201C}scratch that\u{201D} on its own to undo the last dictation.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
             if model.snippets.isEmpty {
                 Text("No snippets yet. Try \u{201C}my email\u{201D} → your address, or \u{201C}sign off\u{201D} → your signature.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Theme.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 80)
             }
             ScrollView {
@@ -815,9 +837,9 @@ private struct SnippetsTab: View {
                 Button("Add Snippet") { model.snippets.append(SnippetDraft(Snippet(say: "", insert: ""))) }
                 Spacer()
                 if let problem = model.snippetProblem {
-                    Text(problem).font(.caption).foregroundStyle(.red)
+                    InlineMessage(kind: .error, text: problem)
                 } else if model.snippetsChanged {
-                    Text("Not saved yet").font(.caption).foregroundStyle(.secondary)
+                    Text("Not saved yet").captionStyle()
                 }
                 Button("Save") { model.saveSnippets() }
                     .keyboardShortcut("s")
@@ -840,7 +862,7 @@ private struct MeetingsTab: View {
                     c.editSettings("meeting", "offerWhenCallStarts", json: on ? "true" : "false") { $0.meeting.offerWhenCallStarts == on }
                 }))
                 Text("When Zoom, Teams, FaceTime, Slack or a browser starts using the microphone, Murmur asks. It never records without you saying yes.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 Toggle("Offer to stop when the call ends", isOn: Binding(get: { c.config.meeting.offerToStopWhenCallEnds }, set: { on in
                     c.editSettings("meeting", "offerToStopWhenCallEnds", json: on ? "true" : "false") { $0.meeting.offerToStopWhenCallEnds == on }
                 }))
@@ -885,20 +907,25 @@ private struct AboutTab: View {
                 .font(.callout)
                 HStack {
                     Button("Check for Updates") { Task { await c.updater.check(userInitiated: true); model.refresh() } }
+                        .disabled(c.updater.state == .checking)
+                    if c.updater.state == .checking {
+                        ProgressView().controlSize(.small)
+                        Text("Checking…").captionStyle()
+                    }
                     if let release = c.updater.available {
                         Button(c.updater.isReady ? "Restart to Update (\(release.tag))" : "Update to \(release.tag)") { c.updater.install(release) }
                     }
                 }
                 if let release = c.updater.available, !release.highlights.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("What's new in \(release.tag)").font(.caption.weight(.semibold))
-                        ForEach(release.highlights, id: \.self) { Text("• " + $0).font(.caption) }
+                        Text("What's new in \(release.tag)").font(Theme.TypeScale.captionStrong)
+                        ForEach(release.highlights, id: \.self) { Text("• " + $0).font(Theme.TypeScale.caption) }
                         Button("Full Release Notes…") { c.updater.openReleasePage() }
-                            .buttonStyle(.link).font(.caption)
+                            .buttonStyle(.link).font(Theme.TypeScale.caption)
                     }
                 }
-                if case .upToDate = c.updater.state { Text("You have the latest version.").font(.caption).foregroundStyle(.secondary) }
-                if case let .failed(message) = c.updater.state { Text(message).font(.caption).foregroundStyle(.red) }
+                if case .upToDate = c.updater.state { InlineMessage(kind: .success, text: "You have the latest version.") }
+                if case let .failed(message) = c.updater.state { InlineMessage(kind: .error, text: message) }
                 Picker("Updates", selection: Binding(get: { c.config.updates.betaUpdates }, set: { beta in
                     c.editSettings("updates", "betaUpdates", json: beta ? "true" : "false") { $0.updates.betaUpdates == beta }
                 })) {
@@ -909,13 +936,13 @@ private struct AboutTab: View {
                 Text(c.config.updates.betaUpdates
                      ? "Beta: new versions arrive first, before everyone else. They may have rough edges."
                      : "Release: tested versions only. Switch to Beta to try new ones early.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
             }
             Section {
                 HStack {
                     Button("Copy Diagnostics") { c.copyDiagnostics() }
                     Text("Settings and status for a bug report. Nothing you dictated, no API keys.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
                 HStack {
                     Button("How to Use Murmur…") { c.showHowTo() }
@@ -930,17 +957,17 @@ private struct AboutTab: View {
                     Button("Reload Settings") { c.reloadConfig() }
                 }
                 ForEach(c.problems, id: \.self) { problem in
-                    Text("⚠️ " + problem).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+                    InlineMessage(kind: .warning, text: problem)
                 }
                 if let failure = c.lastFailure {
-                    Text("Last issue: " + failure).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("Last issue: " + failure).captionStyle().textSelection(.enabled)
                 }
             }
             Section {
                 HStack {
                     Button("Remove Murmur…", role: .destructive) { confirmRemove = true }
                     Text("Deletes Murmur, its settings, API keys, speech models and permissions.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
             }
         }

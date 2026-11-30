@@ -104,6 +104,8 @@ enum Snapshots {
         session.timing = "0.9 s + 4.2 s"
         session.phase = .done
         await camera.shoot("compose", hosting("Compose", NSSize(width: 640, height: 460), ComposeView(session: session, controller: compose)))
+        // At its narrowest the style chips scroll sideways instead of squeezing.
+        await camera.shoot("compose-narrow", hosting("Compose", NSSize(width: 480, height: 360), ComposeView(session: session, controller: compose)))
 
         let howTo = HowToWindowController()
         controllers.append(howTo)
@@ -239,7 +241,13 @@ enum Snapshots {
         attention.hints = hints
         attention.meeting = .busy("Writing the summary…")
         attention.working = true
-        return [("menu-ready", ready), ("menu-meeting", meeting), ("menu-attention", attention)]
+        // First run, dictation off: every empty state at once.
+        var empty = MenuState()
+        empty.status = "Off"
+        empty.statusColor = .gray
+        empty.enabled = false
+        empty.hints = hints
+        return [("menu-ready", ready), ("menu-meeting", meeting), ("menu-attention", attention), ("menu-empty", empty)]
     }
 
     static func sampleConfig() -> Config {

@@ -282,7 +282,7 @@ struct ComposeView: View {
     let controller: ComposeController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
             ComposeHeader(session: session)
             StylePicker(session: session, restyle: controller.restyle)
             writing
@@ -297,13 +297,13 @@ struct ComposeView: View {
                     .padding(.top, 4)
                 }
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
             }
             buttons
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 30)
-        .padding(.bottom, 16)
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.top, Theme.Space.xxxl)
+        .padding(.bottom, Theme.Space.l)
         .frame(minWidth: 480, minHeight: 320)
         .background(VisualEffectBackground(material: .popover, cornerRadius: 0).ignoresSafeArea())
         .tint(Theme.accent)
@@ -313,33 +313,32 @@ struct ComposeView: View {
     @ViewBuilder
     private var writing: some View {
         if case let .failed(message) = session.phase {
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.attention)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+            InlineMessage(kind: .warning, text: message)
         }
         Group {
             if session.editing {
                 TextEditor(text: $session.text)
-                    .font(.system(size: 14))
+                    .font(Theme.TypeScale.reading)
                     .scrollContentBackground(.hidden)
                     .padding(8)
             } else {
                 ScrollView {
                     Text(Self.rendered(shownText, caret: session.phase == .writing))
-                        .font(.system(size: 14))
+                        .font(Theme.TypeScale.reading)
                         .lineSpacing(2)
-                        .foregroundStyle(session.text.isEmpty ? Color.secondary : Color.primary)
+                        .foregroundStyle(session.text.isEmpty ? Theme.secondaryText : Color.primary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
+                        .padding(Theme.Space.l)
                 }
             }
         }
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.fillCard))
+        // Editing looks like a focused field: the focus ring's color around the card.
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            .strokeBorder(session.editing ? Theme.accent.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: session.editing ? 1.5 : 0.5))
+            .strokeBorder(session.editing ? Theme.focusRing : Theme.stroke, lineWidth: session.editing ? 2 : 0.5))
+        .motion(Theme.Motion.quick, value: session.editing)
     }
 
     private var shownText: String {
@@ -352,7 +351,7 @@ struct ComposeView: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.s) {
             Button { controller.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Write it again (⌘R)")
@@ -366,8 +365,8 @@ struct ComposeView: View {
             Spacer(minLength: 8)
             if session.entry != nil {
                 Label("In your Library", systemImage: "checkmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .font(Theme.TypeScale.caption)
+                    .foregroundStyle(Theme.secondaryText)
                     .help("Every piece is kept in the Library with what you said")
             }
             Button("Close") { controller.dismiss() }
@@ -408,17 +407,17 @@ private struct ComposeHeader: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Theme.gradient)
                 .frame(width: 26, height: 26)
-                .overlay { Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white) }
+                .overlay { Image(systemName: "sparkles").font(Theme.TypeScale.headline).foregroundStyle(.white) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Compose").font(.headline)
                 if !session.styleNote.isEmpty {
                     Text(session.styleNote.prefix(1).uppercased() + session.styleNote.dropFirst())
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
             }
             Spacer(minLength: 8)
-            progress.font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            progress.font(.callout).foregroundStyle(Theme.secondaryText).lineLimit(1)
         }
     }
 
@@ -437,32 +436,32 @@ private struct ComposeHeader: View {
     }
 }
 
-/// One chip a style; the chosen one in Murmur's colors. Picking another writes it again that way.
+/// One chip a style; the chosen one filled with the accent. Picking another writes it again that
+/// way. In a narrow window the row scrolls sideways rather than squeezing the chips.
 private struct StylePicker: View {
     @ObservedObject var session: ComposeSession
     let restyle: (ComposeStyle) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(ComposeStyle.allCases, id: \.self) { style in
-                Button { restyle(style) } label: { chip(style, chosen: style == session.style) }
-                    .buttonStyle(.plain)
-                    .disabled(session.transcript.isEmpty)
-                    .accessibilityAddTraits(style == session.style ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            chips
+            ScrollView(.horizontal, showsIndicators: false) { chips }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Style")
     }
 
-    private func chip(_ style: ComposeStyle, chosen: Bool) -> some View {
-        Text(style.title)
-            .font(.system(size: 12, weight: chosen ? .semibold : .regular))
-            .foregroundStyle(chosen ? Color.white : Color.primary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(chosen ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.07))))
-            .contentShape(Capsule())
-            .animation(.easeOut(duration: 0.15), value: chosen)
+    private var chips: some View {
+        HStack(spacing: Theme.Space.xs + 2) {
+            ForEach(ComposeStyle.allCases, id: \.self) { style in
+                Button(style.title) { restyle(style) }
+                    .buttonStyle(ChipButtonStyle(chosen: style == session.style))
+                    .disabled(session.transcript.isEmpty)
+                    .accessibilityAddTraits(style == session.style ? .isSelected : [])
+                    .help(style == session.style ? "Written as \(style.title.lowercased())" : "Write it again as \(style.title.lowercased())")
+            }
+        }
+        .fixedSize()
     }
 }
 #endif

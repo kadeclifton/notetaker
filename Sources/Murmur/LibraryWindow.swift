@@ -283,12 +283,12 @@ private struct ComposeRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(entry.title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(LibraryView.shortDate(entry.created)).font(.caption).foregroundStyle(.secondary)
+                Text(LibraryView.shortDate(entry.created)).captionStyle()
             }
-            Text(Self.preview(entry)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            Text(Self.preview(entry)).font(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
             HStack(spacing: 6) {
                 StyleChip(style: entry.style)
-                if let app = entry.app { Text(app).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
+                if let app = entry.app { Text(app).font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText).lineLimit(1) }
             }
         }
         .padding(.vertical, 4)
@@ -313,9 +313,9 @@ private struct MeetingRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(meeting.title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(LibraryView.shortDate(meeting.date)).font(.caption).foregroundStyle(.secondary)
+                Text(LibraryView.shortDate(meeting.date)).captionStyle()
             }
-            Text(LibraryView.preview(meeting)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            Text(LibraryView.preview(meeting)).font(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
         }
         .padding(.vertical, 4)
     }
@@ -354,11 +354,11 @@ private struct LibraryDetail: View {
             header
             if entry.text.isEmpty && draft.isEmpty {
                 Text("This one was never written (no model, or the panel was closed first). What you said is below; type here to keep your own version.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Theme.secondaryText)
                     .padding(.horizontal, 24).padding(.bottom, 8)
             }
             TextEditor(text: $draft)
-                .font(.system(size: 14))
+                .font(Theme.TypeScale.reading)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 19)
@@ -370,7 +370,7 @@ private struct LibraryDetail: View {
                 }
                 .frame(maxHeight: 160)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 24)
             .padding(.vertical, 10)
         }
@@ -391,8 +391,8 @@ private struct LibraryDetail: View {
                     Label(entry.created.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                     if let name = entry.model { Label(name, systemImage: "cpu").lineLimit(1) }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(Theme.TypeScale.caption)
+                .foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {
@@ -437,7 +437,7 @@ private struct MeetingDetail: View {
                     }
                 }
             }
-            .padding(24)
+            .padding(Theme.Space.xxl)
             .frame(maxWidth: 780, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -455,7 +455,7 @@ private struct MeetingDetail: View {
                 Text(meeting.title).font(.title.weight(.bold)).lineLimit(2)
                 Text(details.map { MarkdownView.inline($0) } ?? AttributedString(meeting.date.formatted(date: .long, time: .shortened)))
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {

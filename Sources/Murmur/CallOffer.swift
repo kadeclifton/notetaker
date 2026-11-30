@@ -180,6 +180,12 @@ final class CallWatcher {
         self.panel = panel
         showing = kind
         if let lifetime { scheduleClose(after: lifetime) }
+        // The banner never takes focus, so VoiceOver users hear it instead.
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: "Murmur: \(content.title) \(content.message)",
+                                            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
     }
 
     private func scheduleClose(after seconds: TimeInterval) {
@@ -237,48 +243,48 @@ struct CallOfferView: View {
     static let width: CGFloat = 372
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(alignment: .top, spacing: Theme.Space.m) {
                 CallOfferIcon(icon: content.icon, kind: content.kind)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(content.title).font(.system(size: 13, weight: .semibold))
+                    Text(content.title).font(Theme.TypeScale.headline)
                     Text(content.message)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(Theme.TypeScale.callout)
+                        .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     if content.kind == .start {
                         Label("Let the others know you're taking notes.", systemImage: "person.2")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .font(Theme.TypeScale.caption)
+                            .foregroundStyle(Theme.secondaryText)
                             .padding(.top, 2)
                     }
                 }
                 Spacer(minLength: 0)
                 Button(action: later) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 18, height: 18)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 22, height: 22)
+                        .background(Circle().fill(Theme.fillCard))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(RowButtonStyle(cornerRadius: 11))
+                .foregroundStyle(Theme.secondaryText)
                 .help("Close")
                 .accessibilityLabel("Close")
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.s) {
                 Button(content.never, action: neverAction)
                     .buttonStyle(.borderless)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(Theme.TypeScale.caption)
+                    .foregroundStyle(Theme.secondaryText)
                 Spacer()
                 Button(content.secondary, action: later)
                     .controlSize(.regular)
                 Button(content.primary, action: accept)
                     .buttonStyle(.borderedProminent)
-                    .tint(content.kind == .stop ? Theme.recording : Theme.accent)
+                    .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
                     .controlSize(.regular)
             }
-            .padding(.leading, 48)
+            .padding(.leading, 36 + Theme.Space.m)
         }
-        .padding(14)
+        .padding(Theme.Space.l)
         .frame(width: Self.width)
         .panelSurface(cornerRadius: Theme.Radius.panel, material: .popover)
         .onHover(perform: hovering)
