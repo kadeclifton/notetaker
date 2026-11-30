@@ -296,7 +296,7 @@ struct ComposeView: View {
                     .frame(maxHeight: 110)
                     .padding(.top, 4)
                 }
-                .font(.callout)
+                .themeFont(.callout)
                 .foregroundStyle(Theme.secondaryText)
             }
             buttons
@@ -307,6 +307,7 @@ struct ComposeView: View {
         .frame(minWidth: 480, minHeight: 320)
         .background(VisualEffectBackground(material: .popover, cornerRadius: 0).ignoresSafeArea())
         .tint(Theme.accent)
+        .followsTextSize()
     }
 
     /// The writing on a card; a caret at its end while the model is still writing.
@@ -318,13 +319,13 @@ struct ComposeView: View {
         Group {
             if session.editing {
                 TextEditor(text: $session.text)
-                    .font(Theme.TypeScale.reading)
+                    .themeFont(.reading)
                     .scrollContentBackground(.hidden)
                     .padding(8)
             } else {
                 ScrollView {
                     Text(Self.rendered(shownText, caret: session.phase == .writing))
-                        .font(Theme.TypeScale.reading)
+                        .themeFont(.reading)
                         .lineSpacing(2)
                         .foregroundStyle(session.text.isEmpty ? Theme.secondaryText : Color.primary)
                         .textSelection(.enabled)
@@ -365,7 +366,7 @@ struct ComposeView: View {
             Spacer(minLength: 8)
             if session.entry != nil {
                 Label("In your Library", systemImage: "checkmark.circle")
-                    .font(Theme.TypeScale.caption)
+                    .themeFont(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .help("Every piece is kept in the Library with what you said")
             }
@@ -407,17 +408,17 @@ private struct ComposeHeader: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Theme.gradient)
                 .frame(width: 26, height: 26)
-                .overlay { Image(systemName: "sparkles").font(Theme.TypeScale.headline).foregroundStyle(.white) }
+                .overlay { Image(systemName: "sparkles").themeFont(.headline).foregroundStyle(.white) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text("Compose").font(.headline)
+                Text("Compose").themeFont(.headline)
                 if !session.styleNote.isEmpty {
                     Text(session.styleNote.prefix(1).uppercased() + session.styleNote.dropFirst())
                         .captionStyle()
                 }
             }
             Spacer(minLength: 8)
-            progress.font(.callout).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            progress.themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(1)
         }
     }
 

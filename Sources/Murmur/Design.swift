@@ -46,7 +46,7 @@ extension View {
 
     /// Secondary text at the caption size: details and explanations.
     func captionStyle() -> some View {
-        font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
+        themeFont(.caption).foregroundStyle(Theme.secondaryText)
     }
 }
 
@@ -96,7 +96,7 @@ struct StatusBadge: View {
                 .fill(color)
                 .frame(width: 7, height: 7)
                 .breathing(pulsing)
-            Text(text).font(Theme.TypeScale.captionStrong)
+            Text(text).themeFont(.captionStrong)
         }
         .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, 3)
@@ -147,16 +147,41 @@ struct IconTile: View {
 
 /// The keyboard focus ring for custom controls, drawn inside their shape. The system ring is
 /// turned off for them so there is exactly one.
-private struct FocusRing: ViewModifier {
+struct FocusRing: ViewModifier {
     let radius: CGFloat
     let focused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         content
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Theme.focusRing, lineWidth: 2)
+                .strokeBorder(Theme.focusRing, lineWidth: contrast == .increased ? 3 : 2)
                 .opacity(focused ? 1 : 0))
             .focusEffectDisabled()
+    }
+}
+
+private struct KeyboardHighlightKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The control the arrow keys are on, in a panel that moves a highlight like a menu does.
+    var keyboardHighlighted: Bool {
+        get { self[KeyboardHighlightKey.self] }
+        set { self[KeyboardHighlightKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Marks this control as the one the arrow keys are on: lit and ringed like keyboard focus.
+    func keyboardHighlighted(_ on: Bool) -> some View {
+        environment(\.keyboardHighlighted, on)
+    }
+
+    /// The focus ring on a control with its own look (a bordered or link button).
+    func focusRing(_ on: Bool, radius: CGFloat = Theme.Radius.control) -> some View {
+        modifier(FocusRing(radius: radius, focused: on))
     }
 }
 
@@ -174,12 +199,13 @@ struct RowButtonStyle: ButtonStyle {
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.keyboardHighlighted) private var highlighted
 
         var body: some View {
             configuration.label
                 .contentShape(Rectangle())
                 .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill))
-                .modifier(FocusRing(radius: cornerRadius, focused: isFocused))
+                .modifier(FocusRing(radius: cornerRadius, focused: isFocused || highlighted))
                 .onHover { hovering = $0 }
                 .opacity(isEnabled ? 1 : 0.4)
                 .motion(Theme.Motion.quick, value: hovering)
@@ -188,7 +214,7 @@ struct RowButtonStyle: ButtonStyle {
         private var fill: Color {
             guard isEnabled else { return .clear }
             if configuration.isPressed { return Theme.fillPressed }
-            return hovering ? Theme.fillHover : .clear
+            return hovering || highlighted ? Theme.fillHover : .clear
         }
     }
 }
@@ -204,13 +230,14 @@ struct TileButtonStyle: ButtonStyle {
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.keyboardHighlighted) private var highlighted
 
         var body: some View {
             configuration.label
                 .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .fill(Color.primary.opacity(hovering && isEnabled ? 0.04 : 0)))
-                .modifier(FocusRing(radius: Theme.Radius.card, focused: isFocused))
+                    .fill((hovering || highlighted) && isEnabled ? Theme.fillCard : Color.clear))
+                .modifier(FocusRing(radius: Theme.Radius.card, focused: isFocused || highlighted))
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(isEnabled ? 1 : 0.4)
                 .onHover { hovering = $0 }
@@ -235,16 +262,17 @@ struct ChipButtonStyle: ButtonStyle {
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
             configuration.label
-                .font(Theme.TypeScale.callout)
+                .themeFont(.callout)
                 .fontWeight(chosen ? .semibold : .regular)
                 .foregroundStyle(chosen ? Color.white : Color.primary)
                 .padding(.horizontal, Theme.Space.m)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(fill))
-                .overlay(Capsule().strokeBorder(Theme.focusRing, lineWidth: 2).opacity(isFocused ? 1 : 0))
+                .overlay(Capsule().strokeBorder(Theme.focusRing, lineWidth: contrast == .increased ? 3 : 2).opacity(isFocused ? 1 : 0))
                 .contentShape(Capsule())
                 .focusEffectDisabled()
                 .opacity(isEnabled ? 1 : 0.4)
@@ -268,7 +296,7 @@ struct GroupLabel: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(Theme.TypeScale.label)
+            .themeFont(.label)
             .tracking(0.6)
             .foregroundStyle(Theme.secondaryText)
             .accessibilityLabel(title)
@@ -306,7 +334,7 @@ struct InlineMessage: View {
         } icon: {
             Image(systemName: symbol)
         }
-        .font(Theme.TypeScale.caption)
+        .themeFont(.caption)
         .foregroundStyle(color)
         .textSelection(.enabled)
     }

@@ -82,13 +82,28 @@ enum Snapshots {
         // The menu bar panel, in its real window: ready, recording a meeting, and needing attention.
         let menu = MenuPanelController(actions: MenuActions())
         controllers.append(menu)
-        for (name, state) in sampleMenuStates(hints: controller.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) }) {
+        let menuStates = sampleMenuStates(hints: controller.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) })
+        for (name, state) in menuStates {
             menu.close()
             menu.model.state = state
             menu.open(under: nil)
             await camera.shoot(name, menu.window)
         }
         menu.close()
+
+        // Settings → General → Text Size → Larger: the panel and Settings grow with it.
+        UserDefaults.standard.set(TextSize.larger.rawValue, forKey: TextSize.defaultsKey)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        menu.model.state = menuStates[0].1
+        menu.open(under: nil)
+        await camera.shoot("menu-ready-larger", menu.window)
+        menu.close()
+        controller.showSettings(tab: .general)
+        await camera.shoot("settings-general-larger", window(titled: "Murmur Settings"),
+                           regions: [("sidebar", CGRect(x: 0, y: 0, width: 200, height: edge)),
+                                     ("page", CGRect(x: 220, y: 0, width: edge, height: edge))])
+        UserDefaults.standard.removeObject(forKey: TextSize.defaultsKey)
+        try? await Task.sleep(nanoseconds: 300_000_000)
 
         await shootPill(camera)
 
@@ -125,7 +140,7 @@ enum Snapshots {
                                                  icon: NSApp.applicationIconImage)),
         ]
         for (name, content) in offers {
-            let offerView = NSHostingView(rootView: CallOfferView(content: content, accept: {}, later: {}, neverAction: {}))
+            let offerView = NSHostingView(rootView: CallOfferView(content: content, accept: {}, later: {}, neverAction: {}).followsTextSize())
             await camera.shoot(name, makeWindow("Call", offerView.fittingSize, content: offerView))
         }
 

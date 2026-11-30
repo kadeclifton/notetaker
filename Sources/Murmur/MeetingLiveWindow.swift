@@ -164,6 +164,7 @@ private struct MeetingLiveView: View {
         }
         .frame(minWidth: 380, minHeight: 300)
         .tint(Theme.accent)
+        .followsTextSize()
     }
 
     private var emptyState: some View {
@@ -210,15 +211,15 @@ private struct MeetingHeader: View {
         if let status = model.status {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(status).font(.headline)
+                Text(status).themeFont(.headline)
             }
         } else if model.recording, let started = model.started {
             HStack(spacing: 10) {
                 RecordingLight()
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Recording").font(Theme.TypeScale.captionStrong).foregroundStyle(Theme.recordingText)
+                    Text("Recording").themeFont(.captionStrong).foregroundStyle(Theme.recordingText)
                     Text(started, style: .timer)
-                        .font(Theme.TypeScale.display)
+                        .themeFont(.display)
                         .monospacedDigit()
                 }
                 if model.pending > 0 {
@@ -228,7 +229,7 @@ private struct MeetingHeader: View {
             .accessibilityElement(children: .combine)
         } else {
             Label("Meeting ended", systemImage: "checkmark.circle.fill")
-                .font(.headline)
+                .themeFont(.headline)
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -258,7 +259,7 @@ private struct WarningStrip: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.callout)
+            .themeFont(.callout)
             .foregroundStyle(Theme.attentionText)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -24,7 +24,7 @@ final class SetupWindowController {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Set up Murmur"
-            window.contentView = NSHostingView(rootView: view)
+            window.contentView = NSHostingView(rootView: view.followsTextSize())
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
@@ -193,6 +193,7 @@ struct SetupView: View {
     @ObservedObject var downloader: ModelDownloader
     let actions: SetupActions
     @State private var choice: WhisperModelOption = .recommended()
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -263,7 +264,7 @@ struct SetupView: View {
 
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").font(.subheadline.weight(.semibold))
+                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
                 Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
@@ -292,7 +293,7 @@ struct SetupView: View {
             }
         }
         .padding(Theme.Space.xxl)
-        .frame(width: 560)
+        .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
         .onAppear { if model.modelInstalled, let current = model.currentModel { choice = current } }
@@ -303,9 +304,9 @@ struct SetupView: View {
         return HStack(alignment: .center, spacing: Theme.Space.l) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").font(.title2.weight(.semibold))
+                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").themeFont(.title)
                 Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
-                    .font(.callout).foregroundStyle(Theme.secondaryText)
+                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                 HStack(spacing: 8) {
                     ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
                         .progressViewStyle(.linear)
@@ -341,7 +342,7 @@ struct SetupView: View {
             case let .downloading(option, progress):
                 HStack {
                     ProgressView(value: progress)
-                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").font(Theme.TypeScale.caption).monospacedDigit()
+                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
                     Button("Cancel") { actions.cancelDownload() }
                 }
             case let .failed(message):
@@ -363,11 +364,11 @@ struct SetupView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
-                .font(.title3)
+                .themeFont(.section)
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).themeFont(.headline)
                 Text(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)

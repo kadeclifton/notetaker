@@ -54,14 +54,15 @@ public struct TodayWidgetView: View {
     }
 }
 
-/// The widget's background: the window color with a faint wash of Murmur's violet and blue.
+/// The widget's background: the window color with a faint wash of Murmur's violet and blue, light
+/// enough that secondary text keeps 4.6:1 at its strongest corner.
 public struct WidgetBackground: View {
     public init() {}
 
     public var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-            LinearGradient(colors: [Theme.violet.opacity(0.16), Theme.sky.opacity(0.03)],
+            LinearGradient(colors: [Theme.violet.opacity(0.11), Theme.sky.opacity(0.03)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -76,7 +77,7 @@ private struct TodayPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 BrandMark().frame(width: 25, height: 11)
-                Text("Today").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Today").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 4)
             if let started = snapshot.meetingStarted, !showsDays {
@@ -88,7 +89,7 @@ private struct TodayPanel: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                Text("meeting notes").font(.caption).foregroundStyle(.secondary)
+                Text("meeting notes").font(.caption).foregroundStyle(Theme.secondaryText)
             } else {
                 Text(snapshot.wordsToday.formatted())
                     .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -96,7 +97,7 @@ private struct TodayPanel: View {
                     .minimumScaleFactor(0.5)
                     .contentTransition(.numericText(value: Double(snapshot.wordsToday)))
                     .widgetAccentable()
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             Spacer(minLength: 6)
             WeekBars(week: snapshot.week, showsDays: showsDays)
@@ -126,17 +127,17 @@ private struct MeetingPanel: View {
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("Notes and a summary are written when you stop.")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(2)
                 Spacer(minLength: 4)
                 PillLink(title: "Stop & Summarize", systemImage: "stop.fill", tint: .red, link: .stopMeeting)
             } else if let meeting = snapshot.lastMeeting {
-                Text("Last meeting").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Last meeting").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                 Text(meeting.title).font(.headline).lineLimit(1)
                 Text(meeting.date, format: .relative(presentation: .named))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(Theme.secondaryText)
                 ForEach(meeting.highlights.prefix(2), id: \.self) { line in
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("•").foregroundStyle(.secondary)
+                        Text("•").foregroundStyle(Theme.secondaryText)
                         Text(line).lineLimit(1)
                     }
                     .font(.caption)
@@ -145,13 +146,13 @@ private struct MeetingPanel: View {
                 HStack {
                     if meeting.openActionItems > 0 {
                         Label("\(meeting.openActionItems)", systemImage: "checklist")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .font(.caption2.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer(minLength: 0)
                     PillLink(title: "Start Notes", systemImage: "record.circle", tint: Theme.accent, link: .startMeeting)
                 }
             } else {
-                Text("Meeting Notes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Meeting Notes").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                 Text("Transcribe a call and get a summary with action items.")
                     .font(.caption).lineLimit(3)
                 Spacer(minLength: 4)
@@ -204,7 +205,7 @@ private struct WeekBars: View {
                     if showsDays {
                         Text(day.date.formatted(.dateTime.weekday(.narrow)))
                             .font(.system(size: 8, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .widgetAccentable(index == week.count - 1)
@@ -254,7 +255,7 @@ private struct NotReady: View {
             BrandMark().frame(width: 34, height: 15)
             Text("Murmur").font(.headline)
             Text("Open Murmur once, and your dictation and meetings show up here.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }

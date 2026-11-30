@@ -29,7 +29,7 @@ final class HowToWindowController {
             window.isReleasedWhenClosed = false
             self.window = window
         }
-        window?.contentView = NSHostingView(rootView: view)
+        window?.contentView = NSHostingView(rootView: view.followsTextSize())
         window?.center()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -39,15 +39,16 @@ final class HowToWindowController {
 private struct HowToView: View {
     let content: HowToContent
     let close: () -> Void
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             HStack(spacing: Theme.Space.l) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Talk anywhere you can type.").font(.title2.weight(.semibold))
+                    Text("Talk anywhere you can type.").themeFont(.title)
                     Text("Hold a key, talk, let go. Your words appear where the cursor is.")
-                        .font(.callout).foregroundStyle(Theme.secondaryText)
+                        .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                 }
             }
 
@@ -87,7 +88,7 @@ private struct HowToView: View {
             }
         }
         .padding(Theme.Space.xxl)
-        .frame(width: 560)
+        .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
     }
@@ -124,12 +125,12 @@ private struct HowToRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(keys)
-                .font(.system(.callout, design: .rounded).weight(.semibold))
+                .themeFont(.keyLarge)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.accent.opacity(0.14)))
                 .frame(minWidth: 140, alignment: .leading)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text(text).themeFont(.callout).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

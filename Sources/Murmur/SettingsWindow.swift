@@ -110,7 +110,8 @@ enum SettingsTab: String, CaseIterable {
     var keywords: [String] {
         switch self {
         case .general: return ["hotkey", "shortcut", "fn", "key", "paste last", "stats", "words", "launch at login",
-                               "startup", "sounds", "pill", "position", "dictation on", "off"]
+                               "startup", "sounds", "pill", "position", "dictation on", "off", "text size", "larger text",
+                               "font", "accessibility", "bigger"]
         case .speech: return ["microphone", "mic", "input", "engine", "whisper", "apple", "groq", "openai", "language",
                               "model", "memory", "unload", "vocabulary", "corrections", "fix a word", "transcription"]
         case .writing: return ["clean up", "cleanup", "compose", "ollama", "lm studio", "llm", "model", "library",
@@ -160,9 +161,9 @@ private struct PageHeader: View {
             } else {
                 SettingsIcon(tab: tab, size: 40)
             }
-            Text(tab.rawValue).font(Theme.TypeScale.title)
+            Text(tab.rawValue).themeFont(.title)
             Text(tab.subtitle)
-                .font(Theme.TypeScale.callout)
+                .themeFont(.callout)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -370,6 +371,7 @@ private struct SettingsView: View {
         }
         .frame(minWidth: SettingsWindowController.minSize.width, minHeight: SettingsWindowController.minSize.height)
         .tint(Theme.accent)
+        .followsTextSize()
         // Searching jumps to the first page that has it, unless the open page does.
         .onChange(of: query) { _, _ in
             if let first = matches.first, !matches.contains(model.tab) { model.tab = first }
@@ -393,6 +395,7 @@ private struct SettingsView: View {
 
 private struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
+    @AppStorage(TextSize.defaultsKey) private var textSize = TextSize.standard.rawValue
     private var c: DictationController { model.controller }
 
     var body: some View {
@@ -402,7 +405,7 @@ private struct GeneralTab: View {
                 LabeledContent("Hotkey") {
                     HStack {
                         Text(model.recordingHotkey ? "Press a key…" : c.hotkeyDescription)
-                            .font(.system(.body, design: .rounded).weight(.semibold))
+                            .themeFont(.keyLarge)
                             .padding(.horizontal, 10).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(Theme.accent.opacity(model.recordingHotkey ? 0.28 : 0.14)))
@@ -434,6 +437,14 @@ private struct GeneralTab: View {
                               note: "Types your last dictation again, wherever you are.")
             }
             StatsSection(controller: c)
+            Section {
+                Picker("Text size", selection: $textSize) {
+                    ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                Text("Makes the text larger everywhere in Murmur: its windows, the menu bar panel, the pill and the call banner. Changes at once.")
+                    .captionStyle()
+            }
             Section {
                 Toggle("Dictation on", isOn: Binding(get: { c.enabled }, set: { c.enabled = $0 }))
                 Toggle("Launch at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { on in _ = try? LoginItem.set(on) }))
@@ -666,7 +677,7 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(Theme.TypeScale.display)
+                .themeFont(.display)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -691,7 +702,7 @@ private struct ShortcutField: View {
         LabeledContent(title) {
             HStack {
                 Text(listening ? "Press keys…" : (name ?? "Off"))
-                    .font(.system(.body, design: .rounded).weight(.semibold))
+                    .themeFont(.keyLarge)
                     .foregroundStyle(name == nil && !listening ? Theme.secondaryText : Color.primary)
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Theme.accent.opacity(listening ? 0.28 : 0.14)))
@@ -704,7 +715,7 @@ private struct ShortcutField: View {
             }
         }
         Text(listening ? (model.shortcutMessage ?? note) : note)
-            .font(Theme.TypeScale.caption)
+            .themeFont(.caption)
             .foregroundStyle(Theme.secondaryText)
     }
 }
@@ -746,7 +757,7 @@ private struct WritingTab: View {
                 }
                 if let suggestion = c.composeSuggestion {
                     HStack {
-                        Text("Better for this Mac: \(suggestion)").font(.callout)
+                        Text("Better for this Mac: \(suggestion)").themeFont(.callout)
                         Spacer()
                         Button("Copy \"ollama pull\"") {
                             NSPasteboard.general.clearContents()
@@ -807,10 +818,10 @@ private struct SnippetsTab: View {
             PageHeader(tab: .snippets)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quinary))
             Text("Say the phrase on its own, and the text is inserted instead. Say \u{201C}scratch that\u{201D} on its own to undo the last dictation.")
-                .font(.callout).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                .themeFont(.callout).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
             if model.snippets.isEmpty {
                 Text("No snippets yet. Try \u{201C}my email\u{201D} → your address, or \u{201C}sign off\u{201D} → your signature.")
-                    .font(.callout).foregroundStyle(Theme.secondaryText)
+                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 80)
             }
             ScrollView {
@@ -822,7 +833,7 @@ private struct SnippetsTab: View {
                                 .accessibilityLabel("Phrase to say")
                             TextEditor(text: $draft.insert)
                                 .accessibilityLabel("Text to insert")
-                                .font(.body)
+                                .themeFont(.body)
                                 .frame(height: 54)
                                 .scrollContentBackground(.hidden)
                                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
@@ -904,7 +915,7 @@ private struct AboutTab: View {
                     Link("Privacy", destination: URL(string: "https://github.com/kadeclifton/notetaker/blob/main/PRIVACY.md")!)
                     Link("Report a Problem", destination: URL(string: "https://github.com/kadeclifton/notetaker/issues/new/choose")!)
                 }
-                .font(.callout)
+                .themeFont(.callout)
                 HStack {
                     Button("Check for Updates") { Task { await c.updater.check(userInitiated: true); model.refresh() } }
                         .disabled(c.updater.state == .checking)
@@ -918,10 +929,10 @@ private struct AboutTab: View {
                 }
                 if let release = c.updater.available, !release.highlights.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("What's new in \(release.tag)").font(Theme.TypeScale.captionStrong)
-                        ForEach(release.highlights, id: \.self) { Text("• " + $0).font(Theme.TypeScale.caption) }
+                        Text("What's new in \(release.tag)").themeFont(.captionStrong)
+                        ForEach(release.highlights, id: \.self) { Text("• " + $0).themeFont(.caption) }
                         Button("Full Release Notes…") { c.updater.openReleasePage() }
-                            .buttonStyle(.link).font(Theme.TypeScale.caption)
+                            .buttonStyle(.link).themeFont(.caption)
                     }
                 }
                 if case .upToDate = c.updater.state { InlineMessage(kind: .success, text: "You have the latest version.") }

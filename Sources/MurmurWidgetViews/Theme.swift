@@ -3,7 +3,8 @@
 // Direction: calm, native macOS. System materials and Liquid Glass for surfaces, one brand accent
 // for what you act on, the icon's violet-to-sky gradient only for decoration (never under text).
 // Every text color here meets WCAG AA (4.5:1) on the window, card and menu backgrounds it is
-// used on, in light and dark.
+// used on, in light and dark; with Increase Contrast (System Settings → Accessibility → Display)
+// each one, and every hairline and fill, gets stronger still.
 #if os(macOS)
 import AppKit
 import SwiftUI
@@ -19,34 +20,42 @@ public enum Theme {
 
     /// Buttons, switches, selection, focus: Murmur's blue, deep enough that white text on it reads
     /// at 4.8:1 and it reads at 4.8:1 as text on white.
-    public static let accent = Color(red: 64 / 255, green: 104 / 255, blue: 235 / 255)
+    public static let accent = dynamic(light: rgb(64, 104, 235), dark: rgb(64, 104, 235),
+                                       lightHC: rgb(38, 72, 200), darkHC: rgb(38, 72, 200))
     /// The accent as text or an icon on the background: darker in light mode, lighter in dark.
-    public static let accentText = dynamic(light: rgb(50, 84, 215), dark: rgb(124, 157, 255))
+    public static let accentText = dynamic(light: rgb(50, 84, 215), dark: rgb(124, 157, 255),
+                                           lightHC: rgb(30, 58, 170), darkHC: rgb(170, 195, 255))
 
     /// Secondary text: details, captions, timestamps. 4.6:1 or better on window, card and tinted
     /// backgrounds, unlike the system's 50% gray (3.3:1 on the light window).
-    public static let secondaryText = dynamic(light: rgb(96, 96, 102), dark: rgb(166, 166, 172))
+    public static let secondaryText = dynamic(light: rgb(96, 96, 102), dark: rgb(166, 166, 172),
+                                              lightHC: rgb(58, 58, 64), darkHC: rgb(208, 208, 214))
 
     /// States, the same everywhere: the menu, the pill, the meeting window. Fills and dots.
     public static let recording = Color(nsColor: .systemRed)
     public static let ready = Color(nsColor: .systemGreen)
     public static let attention = Color(nsColor: .systemOrange)
     /// The same states as text, at AA contrast.
-    public static let recordingText = dynamic(light: rgb(186, 37, 28), dark: rgb(255, 108, 100))
-    public static let readyText = dynamic(light: rgb(22, 111, 49), dark: rgb(74, 217, 118))
-    public static let attentionText = dynamic(light: rgb(158, 71, 0), dark: rgb(255, 170, 60))
+    public static let recordingText = dynamic(light: rgb(186, 37, 28), dark: rgb(255, 108, 100),
+                                              lightHC: rgb(145, 22, 16), darkHC: rgb(255, 150, 142))
+    public static let readyText = dynamic(light: rgb(22, 111, 49), dark: rgb(74, 217, 118),
+                                          lightHC: rgb(12, 82, 34), darkHC: rgb(128, 240, 160))
+    public static let attentionText = dynamic(light: rgb(158, 71, 0), dark: rgb(255, 170, 60),
+                                              lightHC: rgb(120, 52, 0), darkHC: rgb(255, 200, 120))
     public static let errorText = recordingText
     /// Destructive and stop buttons: a red deep enough for white text (5.6:1).
-    public static let destructive = Color(red: 200 / 255, green: 40 / 255, blue: 32 / 255)
+    public static let destructive = dynamic(light: rgb(200, 40, 32), dark: rgb(200, 40, 32),
+                                            lightHC: rgb(160, 24, 18), darkHC: rgb(160, 24, 18))
 
     /// Quiet fills: a card on the window, a control at rest, under the pointer, pressed.
-    public static let fillCard = Color.primary.opacity(0.055)
-    public static let fillHover = Color.primary.opacity(0.08)
-    public static let fillPressed = Color.primary.opacity(0.14)
-    /// Hairlines around cards and fields.
-    public static let stroke = Color.primary.opacity(0.1)
+    public static let fillCard = overlay(light: 0.055, dark: 0.07, contrast: 0.1)
+    public static let fillHover = overlay(light: 0.08, dark: 0.1, contrast: 0.16)
+    public static let fillPressed = overlay(light: 0.14, dark: 0.16, contrast: 0.24)
+    /// Hairlines around cards and fields; nearly solid with Increase Contrast.
+    public static let stroke = overlay(light: 0.1, dark: 0.13, contrast: 0.55)
     /// The keyboard focus ring: the accent, at 3:1 or better against what it surrounds.
-    public static let focusRing = dynamic(light: rgb(52, 88, 224), dark: rgb(124, 157, 255))
+    public static let focusRing = dynamic(light: rgb(52, 88, 224), dark: rgb(124, 157, 255),
+                                          lightHC: rgb(24, 52, 170), darkHC: rgb(175, 200, 255))
 
     /// Corner to corner, like the icon. Decoration only.
     public static var gradient: LinearGradient {
@@ -71,27 +80,25 @@ public enum Theme {
         public static let xxxl: CGFloat = 32
     }
 
-    // MARK: Type (macOS points; 11 is the smallest for anything you need to read)
+    // MARK: Type (macOS points at the default text size; 11 is the smallest for anything you read)
+    //
+    // In views use `.themeFont(.caption)`, which follows Settings → General → Text Size. These
+    // fixed fonts are for places outside that setting, such as the desktop widget.
 
     public enum TypeScale {
-        /// Big numbers: today's words, the meeting clock.
-        public static let display = Font.system(size: 22, weight: .semibold, design: .rounded)
-        /// Window and page titles.
-        public static let title = Font.system(size: 17, weight: .semibold)
-        /// Card titles, important rows.
-        public static let headline = Font.system(size: 13, weight: .semibold)
-        public static let body = Font.system(size: 13)
-        /// Long text you read: a composed piece, a Library entry.
-        public static let reading = Font.system(size: 14)
-        /// Secondary rows, buttons in dense places.
-        public static let callout = Font.system(size: 12)
-        /// Details, explanations under a setting, timestamps.
-        public static let caption = Font.system(size: 11)
-        public static let captionStrong = Font.system(size: 11, weight: .semibold)
-        /// Uppercase group labels only (with tracking).
-        public static let label = Font.system(size: 10, weight: .semibold)
-        /// Key caps.
-        public static let key = Font.system(size: 11, weight: .semibold, design: .rounded)
+        public static let display = ThemeFont.display.font()
+        public static let pageTitle = ThemeFont.pageTitle.font()
+        public static let title = ThemeFont.title.font()
+        public static let section = ThemeFont.section.font()
+        public static let headline = ThemeFont.headline.font()
+        public static let body = ThemeFont.body.font()
+        public static let reading = ThemeFont.reading.font()
+        public static let callout = ThemeFont.callout.font()
+        public static let caption = ThemeFont.caption.font()
+        public static let captionStrong = ThemeFont.captionStrong.font()
+        public static let label = ThemeFont.label.font()
+        public static let key = ThemeFont.key.font()
+        public static let keyLarge = ThemeFont.keyLarge.font()
     }
 
     // MARK: Shape
@@ -141,11 +148,160 @@ public enum Theme {
         NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
     }
 
-    /// A color that follows the appearance (light, dark, and their high-contrast versions).
-    static func dynamic(light: NSColor, dark: NSColor) -> Color {
+    /// A color that follows the appearance: light, dark, and the stronger versions macOS uses with
+    /// Increase Contrast on.
+    static func dynamic(light: NSColor, dark: NSColor, lightHC: NSColor? = nil, darkHC: NSColor? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
+            case .darkAqua?: return dark
+            case .accessibilityHighContrastDarkAqua?: return darkHC ?? dark
+            case .accessibilityHighContrastAqua?: return lightHC ?? light
+            default: return light
+            }
         })
+    }
+
+    /// The label color at an opacity: black over light backgrounds, white over dark. With
+    /// Increase Contrast, `contrast` in both.
+    static func overlay(light: CGFloat, dark: CGFloat, contrast: CGFloat) -> Color {
+        dynamic(light: NSColor(white: 0, alpha: light), dark: NSColor(white: 1, alpha: dark),
+                lightHC: NSColor(white: 0, alpha: contrast), darkHC: NSColor(white: 1, alpha: contrast))
+    }
+}
+
+/// The type scale. Sizes are at the default text size; `.themeFont` multiplies them by the text
+/// size picked in Settings.
+public enum ThemeFont: Sendable {
+    /// Big numbers: today's words, the meeting clock.
+    case display
+    /// A document's title: a meeting, a Library piece.
+    case pageTitle
+    /// Window and page titles.
+    case title
+    /// Section titles inside a page.
+    case section
+    /// Card titles, important rows.
+    case headline
+    case body
+    /// Long text you read: a composed piece, a Library entry.
+    case reading
+    /// Secondary rows, buttons in dense places.
+    case callout
+    /// Details, explanations under a setting, timestamps.
+    case caption
+    case captionStrong
+    /// Uppercase group labels only (with tracking).
+    case label
+    /// Key caps.
+    case key
+    /// A key or shortcut shown on its own, like the hotkey in Settings.
+    case keyLarge
+
+    var size: CGFloat {
+        switch self {
+        case .display, .pageTitle: return 22
+        case .title: return 17
+        case .section: return 15
+        case .headline, .body, .keyLarge: return 13
+        case .reading: return 14
+        case .callout: return 12
+        case .caption, .captionStrong, .key: return 11
+        case .label: return 10
+        }
+    }
+
+    var weight: Font.Weight {
+        switch self {
+        case .pageTitle: return .bold
+        case .display, .title, .section, .headline, .captionStrong, .label, .key, .keyLarge: return .semibold
+        case .body, .reading, .callout, .caption: return .regular
+        }
+    }
+
+    var design: Font.Design {
+        switch self {
+        case .display, .key, .keyLarge: return .rounded
+        default: return .default
+        }
+    }
+
+    /// At a text size: 1 by default, more for Large and Larger.
+    public func font(scale: CGFloat = 1) -> Font {
+        .system(size: (size * scale).rounded(), weight: weight, design: design)
+    }
+}
+
+/// Settings → General → Text Size. macOS has no system-wide text size for apps like Murmur, so it
+/// has its own; every window, the menu panel, the banner and the pill follow it at once.
+public enum TextSize: String, CaseIterable, Sendable {
+    case standard, large, larger
+
+    public static let defaultsKey = "textSize"
+
+    public var scale: CGFloat {
+        switch self {
+        case .standard: return 1
+        case .large: return 1.15
+        case .larger: return 1.3
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .standard: return "Default"
+        case .large: return "Large"
+        case .larger: return "Larger"
+        }
+    }
+
+    public static var current: TextSize {
+        TextSize(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .standard
+    }
+}
+
+private struct TextScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    /// How much bigger than the default to draw text (Settings → General → Text Size).
+    public var textScale: CGFloat {
+        get { self[TextScaleKey.self] }
+        set { self[TextScaleKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// A font from the type scale, at the text size picked in Settings.
+    public func themeFont(_ style: ThemeFont) -> some View {
+        modifier(ThemeFontModifier(style: style))
+    }
+
+    /// The root of a window or panel: follows the Text Size setting (live) for everything inside,
+    /// including text that uses the default font.
+    public func followsTextSize() -> some View {
+        modifier(TextSizeRoot())
+    }
+}
+
+private struct ThemeFontModifier: ViewModifier {
+    let style: ThemeFont
+    @Environment(\.textScale) private var scale
+
+    func body(content: Content) -> some View {
+        content.font(style.font(scale: scale))
+    }
+}
+
+private struct TextSizeRoot: ViewModifier {
+    @AppStorage(TextSize.defaultsKey) private var raw = TextSize.standard.rawValue
+
+    func body(content: Content) -> some View {
+        let size = TextSize(rawValue: raw) ?? .standard
+        content
+            .environment(\.textScale, size.scale)
+            .font(ThemeFont.body.font(scale: size.scale))
+            .controlSize(size == .larger ? .large : .regular)
     }
 }
 

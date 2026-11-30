@@ -32,6 +32,16 @@ are on the [releases page](https://github.com/kadeclifton/notetaker/releases).
 - **Says when there is nothing yet, or when it is busy.** Empty Recent, Vocabulary and Corrections
   lists explain themselves; Check for Updates shows Checking…; a meeting that is starting or
   writing its summary shows a spinner in the panel; problems show with an icon in their color.
+- **Text size.** Settings → General → Text Size makes everything in Murmur larger (Large or
+  Larger): its windows, the menu bar panel, the pill and the call banner, at once.
+- **Arrow keys in the menu bar panel.** ↑ ↓ ← → move through it like a menu and Return or Space
+  presses the highlighted item, without turning on Keyboard navigation.
+- **Stronger with Increase Contrast.** With Increase Contrast on (System Settings → Accessibility
+  → Display), every text color, outline, fill and focus ring gets stronger.
+- **The pill and the widget read clearly on any wallpaper.** Their secondary text no longer uses
+  the system gray, which can fall to 3:1.
+- **A big Library opens at once.** It reads your files in the background and shows Loading… instead
+  of an empty list meanwhile.
 - **Fits any size.** The panel scrolls on a short screen, Compose's styles scroll sideways in a
   narrow window, and Settings' numbers stack when the window is small. VoiceOver announces the
   call banner, which never takes focus.

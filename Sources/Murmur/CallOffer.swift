@@ -153,7 +153,7 @@ final class CallWatcher {
                                  later: { [weak self] in self?.dismiss() },
                                  neverAction: { [weak self] in self?.dismiss(); neverAction() },
                                  hovering: { [weak self] inside in self?.holdOpen(inside) })
-        let hosting = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: view.followsTextSize())
         panel.contentView = hosting
         let size = hosting.fittingSize
         if let screen = NSScreen.main {
@@ -239,6 +239,7 @@ struct CallOfferView: View {
     let later: () -> Void
     let neverAction: () -> Void
     var hovering: (Bool) -> Void = { _ in }
+    @Environment(\.textScale) private var textScale
 
     static let width: CGFloat = 372
 
@@ -247,14 +248,14 @@ struct CallOfferView: View {
             HStack(alignment: .top, spacing: Theme.Space.m) {
                 CallOfferIcon(icon: content.icon, kind: content.kind)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(content.title).font(Theme.TypeScale.headline)
+                    Text(content.title).themeFont(.headline)
                     Text(content.message)
-                        .font(Theme.TypeScale.callout)
+                        .themeFont(.callout)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     if content.kind == .start {
                         Label("Let the others know you're taking notes.", systemImage: "person.2")
-                            .font(Theme.TypeScale.caption)
+                            .themeFont(.caption)
                             .foregroundStyle(Theme.secondaryText)
                             .padding(.top, 2)
                     }
@@ -272,7 +273,7 @@ struct CallOfferView: View {
             HStack(spacing: Theme.Space.s) {
                 Button(content.never, action: neverAction)
                     .buttonStyle(.borderless)
-                    .font(Theme.TypeScale.caption)
+                    .themeFont(.caption)
                     .foregroundStyle(Theme.secondaryText)
                 Spacer()
                 Button(content.secondary, action: later)
@@ -285,7 +286,7 @@ struct CallOfferView: View {
             .padding(.leading, 36 + Theme.Space.m)
         }
         .padding(Theme.Space.l)
-        .frame(width: Self.width)
+        .frame(width: Self.width * textScale)
         .panelSurface(cornerRadius: Theme.Radius.panel, material: .popover)
         .onHover(perform: hovering)
         .accessibilityElement(children: .contain)

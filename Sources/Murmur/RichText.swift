@@ -23,7 +23,7 @@ struct MarkdownView: View {
         switch block {
         case let .heading(level, text):
             Text(inline(text))
-                .font(level == 1 ? .title.weight(.bold) : level == 2 ? .title2.weight(.semibold) : .headline)
+                .themeFont(level == 1 ? .pageTitle : level == 2 ? .title : .headline)
                 .padding(.top, level <= 2 ? 10 : 6)
         case let .bullet(text, indent):
             ListItemRow(indent: indent, marker: Text("•").foregroundStyle(Theme.secondaryText)) { Text(inline(text)) }
@@ -84,7 +84,7 @@ struct TranscriptBubble: View {
                 Text(speaker).fontWeight(.semibold)
                 Text(time).monospacedDigit()
             }
-            .font(Theme.TypeScale.caption)
+            .themeFont(.caption)
             .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 6)
             Text(MarkdownView.inline(text))
@@ -154,7 +154,7 @@ struct StyleChip: View {
 
     var body: some View {
         Text(style.title)
-            .font(Theme.TypeScale.captionStrong)
+            .themeFont(.captionStrong)
             .foregroundStyle(Self.color(style))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -211,7 +211,7 @@ struct KeyCap: View {
 
     var body: some View {
         Text(name)
-            .font(Theme.TypeScale.key)
+            .themeFont(.key)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.quaternary))

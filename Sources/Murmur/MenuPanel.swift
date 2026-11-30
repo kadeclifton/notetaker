@@ -59,6 +59,43 @@ struct MenuState: Equatable {
     var update = Update.none
 }
 
+/// Everything in the panel you can act on, for the arrow keys.
+enum MenuItemID: Hashable {
+    case fix, dictation, meeting, liveTranscript, undo, recent(UUID), update
+    case library, snippets, words, settings, quit
+}
+
+extension MenuState {
+    /// What the arrow keys move through, top to bottom and left to right, as laid out.
+    var keyboardOrder: [MenuItemID] {
+        var order: [MenuItemID] = []
+        if fix != nil { order.append(.fix) }
+        order.append(.dictation)
+        switch meeting {
+        case .busy: break
+        case .idle, .recording: order.append(.meeting)
+        }
+        if case .recording = meeting { order.append(.liveTranscript) }
+        if canUndo { order.append(.undo) }
+        order += recent.prefix(3).map { .recent($0.id) }
+        if case .available = update { order.append(.update) }
+        order += [.library, .snippets, .words, .settings, .quit]
+        return order
+    }
+}
+
+private struct MenuHighlightKey: EnvironmentKey {
+    static let defaultValue: MenuItemID? = nil
+}
+
+extension EnvironmentValues {
+    /// The item the arrow keys are on in the menu panel.
+    var menuHighlight: MenuItemID? {
+        get { self[MenuHighlightKey.self] }
+        set { self[MenuHighlightKey.self] = newValue }
+    }
+}
+
 /// What the panel's buttons do. The panel closes itself first.
 struct MenuActions {
     var toggleDictation: () -> Void = {}
@@ -83,6 +120,8 @@ struct MenuActions {
 @MainActor
 final class MenuModel: ObservableObject {
     @Published var state = MenuState()
+    /// The item the arrow keys are on, like a menu's highlighted item; nil until an arrow is pressed.
+    @Published var highlighted: MenuItemID?
 }
 
 /// The panel under the menu bar icon, laid out like Control Center: Murmur's state, the two things
@@ -91,6 +130,8 @@ final class MenuModel: ObservableObject {
 struct MenuPanelView: View {
     let state: MenuState
     let actions: MenuActions
+    @Environment(\.textScale) private var textScale
+    @Environment(\.menuHighlight) private var highlight
 
     static let width: CGFloat = 340
 
@@ -108,7 +149,7 @@ struct MenuPanelView: View {
             MenuFooter(state: state, actions: actions)
         }
         .padding(Theme.Space.l)
-        .frame(width: Self.width)
+        .frame(width: Self.width * textScale)
         .tint(Theme.accent)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Murmur")
@@ -119,6 +160,7 @@ struct MenuPanelView: View {
             ToggleTile(symbol: state.enabled ? "mic.fill" : "mic.slash.fill", title: "Dictation",
                        subtitle: state.enabled ? "Hold \(state.hotkey)" : "Off", on: state.enabled, color: Theme.accent,
                        shortcut: KeyboardShortcut("e", modifiers: .command), action: actions.toggleDictation)
+                .keyboardHighlighted(highlight == .dictation)
                 .help(state.enabled ? "Turn dictation off (⌘E)" : "Turn dictation on (⌘E)")
             MeetingTile(meeting: state.meeting, shortcut: state.meetingShortcut, actions: actions)
         }
@@ -131,7 +173,7 @@ private struct MenuPanelHeader: View {
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             BrandBars(height: 14, animating: state.working)
-            Text("Murmur").font(Theme.TypeScale.headline)
+            Text("Murmur").themeFont(.headline)
             Spacer(minLength: 8)
             StatusBadge(text: state.status, color: state.statusColor, pulsing: state.live)
         }
@@ -144,12 +186,13 @@ private struct MenuPanelHeader: View {
 private struct FixBanner: View {
     let fix: MenuState.Fix
     let action: () -> Void
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: Theme.Space.s) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attentionText)
-                Text(text).font(Theme.TypeScale.callout).lineLimit(2).multilineTextAlignment(.leading)
+                Text(text).themeFont(.callout).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondaryText)
             }
@@ -157,7 +200,8 @@ private struct FixBanner: View {
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.attention.opacity(0.13)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(cornerRadius: 10))
+        .keyboardHighlighted(highlight == .fix)
         .help(text)
     }
 
@@ -182,8 +226,8 @@ private struct ToggleTile: View {
     var body: some View {
         Button(action: action) {
             TileBody(symbol: symbol, on: on, color: color) {
-                Text(title).font(Theme.TypeScale.headline)
-                Text(subtitle).font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                Text(title).themeFont(.headline)
+                Text(subtitle).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
         }
         .buttonStyle(TileButtonStyle())
@@ -211,7 +255,7 @@ private struct TileBody<Lines: View>: View {
                         ProgressView().controlSize(.small).accessibilityLabel("Working")
                     } else {
                         Image(systemName: symbol)
-                            .font(Theme.TypeScale.headline)
+                            .themeFont(.headline)
                             .foregroundStyle(on ? Color.white : Color.primary)
                             .contentTransition(.symbolEffect(.replace))
                     }
@@ -230,34 +274,37 @@ private struct MeetingTile: View {
     let meeting: MenuState.Meeting
     let shortcut: String?
     let actions: MenuActions
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         switch meeting {
         case .idle:
             Button(action: actions.startMeeting) {
                 TileBody(symbol: "record.circle", on: false, color: Theme.recording) {
-                    Text("Meeting Notes").font(Theme.TypeScale.headline)
-                    Text(shortcut.map { "Start · \($0)" } ?? "Start").font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
+                    Text("Meeting Notes").themeFont(.headline)
+                    Text(shortcut.map { "Start · \($0)" } ?? "Start").themeFont(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
             .buttonStyle(TileButtonStyle())
+            .keyboardHighlighted(highlight == .meeting)
             .keyboardShortcut("m", modifiers: .command)
             .help("Transcribe a call and write a summary when it ends (⌘M)")
             .accessibilityLabel("Start Meeting Notes")
         case let .busy(status):
             TileBody(symbol: "hourglass", on: false, color: .gray, busy: true) {
-                Text("Meeting Notes").font(Theme.TypeScale.headline)
-                Text(status).font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                Text("Meeting Notes").themeFont(.headline)
+                Text(status).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             .accessibilityElement(children: .combine)
         case let .recording(since, _):
             Button(action: actions.stopMeeting) {
                 TileBody(symbol: "stop.fill", on: true, color: Theme.recording) {
-                    Text("Stop Notes").font(Theme.TypeScale.headline)
-                    Text(since, style: .timer).font(Theme.TypeScale.caption).monospacedDigit().foregroundStyle(Theme.secondaryText)
+                    Text("Stop Notes").themeFont(.headline)
+                    Text(since, style: .timer).themeFont(.caption).monospacedDigit().foregroundStyle(Theme.secondaryText)
                 }
             }
             .buttonStyle(TileButtonStyle())
+            .keyboardHighlighted(highlight == .meeting)
             .keyboardShortcut("m", modifiers: .command)
             .help("Stop and write the summary (⌘M)")
             .accessibilityLabel("Stop Meeting Notes")
@@ -269,6 +316,7 @@ private struct MeetingTile: View {
 private struct MeetingExtras: View {
     let warning: String?
     let actions: MenuActions
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -279,14 +327,15 @@ private struct MeetingExtras: View {
                     Spacer()
                     Image(systemName: "arrow.up.forward.app").foregroundStyle(Theme.secondaryText)
                 }
-                .font(Theme.TypeScale.callout)
+                .themeFont(.callout)
                 .padding(.horizontal, Theme.Space.s)
                 .padding(.vertical, 6)
             }
             .buttonStyle(RowButtonStyle())
+            .keyboardHighlighted(highlight == .liveTranscript)
             if let warning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(Theme.TypeScale.caption)
+                    .themeFont(.caption)
                     .foregroundStyle(Theme.attentionText)
                     .lineLimit(3)
                     .padding(.horizontal, Theme.Space.s)
@@ -304,19 +353,19 @@ private struct TodayCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 GroupLabel("Today")
                 if state.wordsToday == 0 {
-                    Text("Nothing dictated yet").font(Theme.TypeScale.headline)
+                    Text("Nothing dictated yet").themeFont(.headline)
                     Text(state.enabled ? "Hold \(state.hotkey) and talk, in any app." : "Dictation is off.")
-                        .font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
+                        .themeFont(.caption).foregroundStyle(Theme.secondaryText)
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(state.wordsToday.formatted())
-                            .font(Theme.TypeScale.display)
+                            .themeFont(.display)
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                        Text(state.wordsToday == 1 ? "word" : "words").font(Theme.TypeScale.callout).foregroundStyle(Theme.secondaryText)
+                        Text(state.wordsToday == 1 ? "word" : "words").themeFont(.callout).foregroundStyle(Theme.secondaryText)
                     }
                     Text(state.minutesSavedToday > 0 ? "About \(state.minutesSavedToday) min saved" : "Keep going: time saved adds up")
-                        .font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
+                        .themeFont(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
             Spacer(minLength: 8)
@@ -371,7 +420,7 @@ private struct HintsGrid: View {
     private func cell(_ hint: MenuState.Hint) -> some View {
         HStack(spacing: 6) {
             KeyCap(hint.keys)
-            Text(hint.action).font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText)
+            Text(hint.action).themeFont(.caption).foregroundStyle(Theme.secondaryText)
         }
         .accessibilityElement(children: .combine)
     }
@@ -381,6 +430,7 @@ private struct HintsGrid: View {
 private struct RecentList: View {
     let state: MenuState
     let actions: MenuActions
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -390,7 +440,9 @@ private struct RecentList: View {
                 if state.canUndo {
                     Button("Undo Last", action: actions.undo)
                         .buttonStyle(.borderless)
-                        .font(Theme.TypeScale.caption)
+                        .padding(.horizontal, Theme.Space.xs)
+                        .focusRing(highlight == .undo, radius: Theme.Radius.small)
+                        .themeFont(.caption)
                         .help("Sends ⌘Z to the app it went into. Or say \u{201C}scratch that\u{201D}.")
                 }
             }
@@ -403,6 +455,7 @@ private struct RecentList: View {
             ForEach(state.recent.prefix(3)) { item in
                 Button { actions.copyRecent(item.id) } label: { RecentRow(item: item) }
                     .buttonStyle(RowButtonStyle())
+                    .keyboardHighlighted(highlight == .recent(item.id))
                     .help("Click to copy")
             }
         }
@@ -416,12 +469,12 @@ private struct RecentRow: View {
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             Image(systemName: hovering ? "doc.on.doc" : (item.composed ? "sparkles" : "text.quote"))
-                .font(Theme.TypeScale.caption)
+                .themeFont(.caption)
                 .foregroundStyle(hovering ? Theme.accentText : Theme.secondaryText)
                 .frame(width: 16)
-            Text(item.text).font(Theme.TypeScale.callout).lineLimit(1).truncationMode(.tail)
+            Text(item.text).themeFont(.callout).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 6)
-            Text(Self.ago(item.date)).font(Theme.TypeScale.caption).foregroundStyle(Theme.secondaryText).monospacedDigit()
+            Text(Self.ago(item.date)).themeFont(.caption).foregroundStyle(Theme.secondaryText).monospacedDigit()
         }
         .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, 6)
@@ -443,16 +496,17 @@ private struct RecentRow: View {
 private struct UpdateBanner: View {
     let update: MenuState.Update
     let actions: MenuActions
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         HStack(spacing: 10) {
             IconTile(symbol: "arrow.down", color: Theme.accent, size: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(Theme.TypeScale.callout.weight(.semibold))
+                Text(title).themeFont(.callout).fontWeight(.semibold)
                 if case let .available(_, highlights, _) = update, let first = highlights.first {
                     Button(first, action: actions.releaseNotes)
                         .buttonStyle(.plain)
-                        .font(Theme.TypeScale.caption)
+                        .themeFont(.caption)
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                         .help("What's new")
@@ -463,6 +517,7 @@ private struct UpdateBanner: View {
             case let .available(_, _, downloaded):
                 Button(downloaded ? "Restart" : "Update", action: actions.installUpdate)
                     .buttonStyle(.borderedProminent)
+                    .focusRing(highlight == .update, radius: Theme.Radius.small)
                     .controlSize(.small)
             case .downloading, .installing:
                 ProgressView().controlSize(.small)
@@ -489,19 +544,25 @@ private struct UpdateBanner: View {
 private struct MenuFooter: View {
     let state: MenuState
     let actions: MenuActions
+    @Environment(\.menuHighlight) private var highlight
 
     var body: some View {
         HStack(spacing: 2) {
             FooterButton(title: "Library", symbol: "books.vertical", help: "Everything Compose wrote, and your meeting notes (⌘L)",
                          shortcut: KeyboardShortcut("l", modifiers: .command), action: actions.showLibrary)
+                .keyboardHighlighted(highlight == .library)
             FooterButton(title: "Snippets", symbol: "text.badge.plus", help: "Click one to type it where you are, or say its phrase",
                          action: actions.showSnippets)
+                .keyboardHighlighted(highlight == .snippets)
             FooterButton(title: "Words", symbol: "character.book.closed", help: "Names to spell right, and words to always fix",
                          action: actions.showWords)
+                .keyboardHighlighted(highlight == .words)
             FooterButton(title: "Settings", symbol: "gearshape", help: "Settings (⌘,)",
                          shortcut: KeyboardShortcut(",", modifiers: .command), action: actions.showSettings)
+                .keyboardHighlighted(highlight == .settings)
             FooterButton(title: "Quit", symbol: "power", help: "Quit Murmur (⌘Q)",
                          shortcut: KeyboardShortcut("q", modifiers: .command), action: actions.quit)
+                .keyboardHighlighted(highlight == .quit)
         }
         .frame(maxWidth: .infinity)
     }
@@ -529,7 +590,7 @@ private struct FooterLabel: View {
     var body: some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 14)).frame(height: 16)
-            Text(title).font(Theme.TypeScale.caption)
+            Text(title).themeFont(.caption)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
@@ -544,6 +605,7 @@ private struct FooterLabel: View {
 @MainActor
 final class MenuPanelController: NSObject, NSWindowDelegate {
     let model: MenuModel
+    private let actions: MenuActions
     private let panel: MenuWindow
     private let hosting: NSHostingView<MenuPanelRoot>
     private var mouseMonitor: Any?
@@ -554,6 +616,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     init(actions: MenuActions) {
         let model = MenuModel()
         self.model = model
+        self.actions = actions
         hosting = NSHostingView(rootView: MenuPanelRoot(model: model, actions: actions))
         panel = MenuWindow(contentRect: NSRect(x: 0, y: 0, width: MenuPanelView.width, height: 400),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -570,6 +633,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         panel.contentView = hosting
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.close() }
+        panel.onKey = { [weak self] key in self?.handle(key) }
     }
 
     var isOpen: Bool { panel.isVisible }
@@ -586,7 +650,46 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Up and left go back, down and right go forward, wrapping like a menu; the first press of
+    /// an arrow lands on the first (or last) item.
+    private func handle(_ key: MenuWindow.Key) {
+        let order = model.state.keyboardOrder
+        guard !order.isEmpty else { return }
+        let current = model.highlighted.flatMap { order.firstIndex(of: $0) }
+        switch key {
+        case .down, .right:
+            model.highlighted = order[current.map { ($0 + 1) % order.count } ?? 0]
+        case .up, .left:
+            model.highlighted = order[current.map { ($0 - 1 + order.count) % order.count } ?? order.count - 1]
+        case .press:
+            if let item = model.highlighted { perform(item) }
+        }
+    }
+
+    private func perform(_ item: MenuItemID) {
+        switch item {
+        case .fix: actions.fix()
+        case .dictation: actions.toggleDictation()
+        case .meeting:
+            switch model.state.meeting {
+            case .idle: actions.startMeeting()
+            case .recording: actions.stopMeeting()
+            case .busy: break
+            }
+        case .liveTranscript: actions.showLiveMeeting()
+        case .undo: actions.undo()
+        case let .recent(id): actions.copyRecent(id)
+        case .update: actions.installUpdate()
+        case .library: actions.showLibrary()
+        case .snippets: actions.showSnippets()
+        case .words: actions.showWords()
+        case .settings: actions.showSettings()
+        case .quit: actions.quit()
+        }
+    }
+
     func open(under button: NSStatusBarButton?) {
+        model.highlighted = nil
         var size = hosting.fittingSize
         var origin = NSPoint(x: 0, y: 0)
         if let button, let buttonWindow = button.window {
@@ -659,13 +762,43 @@ struct MenuPanelRoot: View {
                 .scrollIndicators(.automatic)
         }
         .panelSurface()
+        .followsTextSize()
+        .environment(\.menuHighlight, model.highlighted)
+        // Like a menu: the pointer moving takes over from the arrow keys.
+        .onContinuousHover { _ in
+            if model.highlighted != nil { model.highlighted = nil }
+        }
     }
 }
 
-/// Takes the keyboard without activating Murmur; Esc closes it.
+/// Takes the keyboard without activating Murmur. Esc closes it; the arrow keys move a highlight
+/// through it and Return or Space presses the highlighted item, as in a menu. These are taken
+/// before SwiftUI sees them, so they work without Keyboard navigation turned on.
 private final class MenuWindow: NSPanel {
+    enum Key { case up, down, left, right, press }
     var onCancel: (() -> Void)?
+    var onKey: ((Key) -> Void)?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           let key = Self.key(for: event.keyCode) {
+            onKey?(key)
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    static func key(for code: UInt16) -> Key? {
+        switch code {
+        case 126: return .up
+        case 125: return .down
+        case 123: return .left
+        case 124: return .right
+        case 36, 76, 49: return .press   // Return, Enter, Space
+        default: return nil
+        }
+    }
 }
 #endif

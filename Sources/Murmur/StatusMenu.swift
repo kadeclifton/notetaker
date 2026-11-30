@@ -228,9 +228,15 @@ final class StatusMenu: NSObject {
     }
 
     /// A menu at the pointer, over the panel; choosing an item closes the panel (see `item`).
+    /// Opened from the keyboard, it appears over the panel's footer instead, wherever the pointer is.
     private func popUp(_ menu: NSMenu?) {
         guard let menu else { return }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        var location = NSEvent.mouseLocation
+        if NSApp.currentEvent?.type == .keyDown {
+            let frame = panel.window.frame
+            location = NSPoint(x: frame.midX - 60, y: frame.minY + 56)
+        }
+        menu.popUp(positioning: nil, at: location, in: nil)
     }
 
     /// Saved text: click one to type it where you are; say its phrase to do the same by voice.
