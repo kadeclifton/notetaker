@@ -40,6 +40,9 @@ private struct HowToView: View {
     let content: HowToContent
     let close: () -> Void
     @Environment(\.textScale) private var textScale
+    /// The widest key on the page: every card's key column is this wide, so all the descriptions
+    /// start at one edge and use the rest of the width.
+    @State private var keyWidth: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -52,9 +55,9 @@ private struct HowToView: View {
                 }
             }
 
-            HowToCard(title: "Hold, talk, let go", rows: holdRows)
-            HowToCard(title: "While you talk", rows: talkRows)
-            HowToCard(title: "Anywhere", rows: anywhereRows)
+            HowToCard(title: "Hold, talk, let go", rows: holdRows, keyWidth: keyWidth)
+            HowToCard(title: "While you talk", rows: talkRows, keyWidth: keyWidth)
+            HowToCard(title: "Anywhere", rows: anywhereRows, keyWidth: keyWidth)
 
             HStack {
                 Text("Open this again from Settings → About.").captionStyle()
@@ -68,6 +71,7 @@ private struct HowToView: View {
         .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
+        .onPreferenceChange(KeyWidthKey.self) { keyWidth = $0 }
     }
 
     private var holdRows: [HowToItem] {
@@ -113,29 +117,39 @@ private struct HowToItem {
     let text: String
 }
 
-/// A group of keys and what they do, on a grid: the key column is as wide as its widest key, and
-/// the descriptions take the rest of the card.
+/// The widest key chip on the page.
+private struct KeyWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A group of keys and what they do: the key column as wide as the page's widest key, the
+/// descriptions across the rest of the card.
 private struct HowToCard: View {
     let title: String
     let rows: [HowToItem]
+    let keyWidth: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             GroupLabel(title)
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Theme.Space.m, verticalSpacing: 9) {
-                ForEach(rows, id: \.keys) { row in
-                    GridRow {
-                        Text(row.keys)
-                            .themeFont(.keyLarge)
-                            .padding(.horizontal, Theme.Space.s)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
-                        Text(row.text)
-                            .themeFont(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            ForEach(rows, id: \.keys) { row in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                    Text(row.keys)
+                        .themeFont(.keyLarge)
+                        .padding(.horizontal, Theme.Space.s)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
+                        .fixedSize()
+                        // Its own width, before the shared column width is applied.
+                        .background(GeometryReader { proxy in Color.clear.preference(key: KeyWidthKey.self, value: proxy.size.width) })
+                        .frame(width: keyWidth, alignment: .leading)
+                    Text(row.text)
+                        .themeFont(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
         .padding(Theme.Space.l - 2)

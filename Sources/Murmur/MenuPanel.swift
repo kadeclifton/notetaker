@@ -612,10 +612,11 @@ private struct FooterButton: View {
 private struct FooterLabel: View {
     let title: String
     let symbol: String
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 14)).frame(height: 16)
+            Image(systemName: symbol).font(.system(size: (14 * textScale).rounded())).frame(height: (16 * textScale).rounded())
             Text(title).themeFont(.caption)
         }
         .foregroundStyle(.primary)

@@ -212,8 +212,8 @@ struct SetupView: View {
                     }
                 } else {
                     step(done: model.whisperInstalled, title: "Install whisper.cpp",
-                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs `"
-                            + Homebrew.whisperCommand + "` (a minute or two). This step ticks itself when it's done.") {
+                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs "
+                            + Self.code(Homebrew.whisperCommand) + " (a minute or two). This step ticks itself when it's done.") {
                         Button("Install in Terminal") { actions.installInTerminal(homebrewInstalled: true) }
                         Button("Copy Command") { actions.copyInstallCommand(homebrewInstalled: true) }
                     }
@@ -269,9 +269,14 @@ struct SetupView: View {
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text(Self.markdown("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, `qwen3:4b` alone."))
+                    Text(Self.markdown(Self.ollamaAdvice(composeModel: LocalLLM.suggestedComposeModel())))
                         .captionStyle()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Button("Open Settings File") { actions.openSettingsFile() }
+                    .buttonStyle(.link)
+                    .themeFont(.caption)
+                    .tint(Theme.accentText)
             }
 
             Spacer(minLength: 0)
@@ -289,7 +294,6 @@ struct SetupView: View {
                     Button("How to Use…") { actions.showHowTo() }
                 }
                 Spacer()
-                Button("Open Settings File") { actions.openSettingsFile() }
             }
         }
         .padding(Theme.Space.xxl)
@@ -328,15 +332,15 @@ struct SetupView: View {
                     : "Stays on this Mac. Nothing you say is uploaded.",
                  buttons: { EmptyView() }) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Picker("Speech model", selection: $choice) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     ForEach(WhisperModelOption.catalog) { option in
-                        Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                             + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                        ModelChoiceRow(option: option, chosen: option == choice,
+                                       recommended: option == WhisperModelOption.recommended()) { choice = option }
                     }
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
                 .disabled(downloader.isDownloading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Speech model")
 
                 switch downloader.state {
                 case let .downloading(option, progress):
@@ -364,6 +368,22 @@ struct SetupView: View {
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
         stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
+    }
+
+    /// A command as a code span that never breaks across lines.
+    static func code(_ command: String) -> String {
+        "`" + command.replacingOccurrences(of: " ", with: "\u{00A0}") + "`"
+    }
+
+    /// What to install for cleanup and compose: one model when this Mac's best compose model is
+    /// the cleanup model too.
+    static func ollamaAdvice(composeModel: String) -> String {
+        let start = "Install Ollama (" + code("brew install ollama") + ", then " + code("ollama serve") + "), then run "
+        if composeModel == "qwen3:4b" {
+            return start + code("ollama pull qwen3:4b") + ". It does both cleanup and compose on this Mac."
+        }
+        return start + code("ollama pull qwen3:4b") + " for cleanup and " + code("ollama pull \(composeModel)")
+            + " for compose. On an 8 GB Mac, use qwen3:4b for both."
     }
 
     /// Text with `code` set in the monospaced font, for commands.
@@ -398,6 +418,35 @@ struct SetupView: View {
         .animation(.easeOut(duration: 0.2), value: done)
     }
 }
+/// One speech model to choose: a radio mark, its name, what it's like and its size. Drawn here
+/// rather than with the system radio group, whose unselected buttons read as disabled on macOS 26.
+private struct ModelChoiceRow: View {
+    let option: WhisperModelOption
+    let chosen: Bool
+    let recommended: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(chosen ? Theme.accent : Theme.secondaryText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title + (recommended ? " · recommended for this Mac" : "")).themeFont(.callout).fontWeight(.medium)
+                    Text("\(option.detail) · \(option.megabytes) MB").captionStyle()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.Space.xs)
+            .padding(.vertical, 3)
+        }
+        .buttonStyle(RowButtonStyle(cornerRadius: Theme.Radius.small))
+        .accessibilityLabel("\(option.title), \(option.detail), \(option.megabytes) megabytes" + (recommended ? ", recommended" : ""))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 /// Homebrew, which provides whisper.cpp.
 enum Homebrew {
     /// Apple Silicon installs to /opt/homebrew; older setups used /usr/local.

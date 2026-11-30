@@ -30,7 +30,7 @@ struct MarkdownView: View {
         case let .task(text, done, indent):
             ListItemRow(indent: indent, marker: Text(Image(systemName: done ? "checkmark.circle.fill" : "circle"))
                 .foregroundStyle(done ? Theme.readyText : Theme.secondaryText)) {
-                Text(inline(text)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+                Text(done ? struckThrough(text) : inline(text)).foregroundStyle(done ? Theme.secondaryText : Color.primary)
             }
         case let .numbered(marker, text, indent):
             ListItemRow(indent: indent, marker: Text(marker).monospacedDigit().foregroundStyle(Theme.secondaryText)) { Text(inline(text)) }
@@ -47,6 +47,15 @@ struct MarkdownView: View {
         case let .turn(time, speaker, text):
             TranscriptBubble(speaker: speaker, time: time, text: text)
         }
+    }
+
+    /// A finished task: the task struck through, but not the bold owner ("**Sam**: book the room").
+    static func struckThrough(_ text: String) -> AttributedString {
+        var attributed = inline(text)
+        for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) != true {
+            attributed[run.range].swiftUI.strikethroughStyle = Text.LineStyle(pattern: .solid)
+        }
+        return attributed
     }
 
     static func inline(_ text: String) -> AttributedString {

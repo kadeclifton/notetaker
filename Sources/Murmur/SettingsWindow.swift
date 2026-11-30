@@ -414,10 +414,10 @@ private struct GeneralTab: View {
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
                         if model.recordingHotkey {
-                            Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
+                            Button { model.cancelHotkeyRecording() } label: { Text("Cancel").themeFont(.body) }
                         } else {
-                            Button("Change…") { model.startHotkeyRecording() }.themeFont(.body)
-                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") }.themeFont(.body) }
+                            Button { model.startHotkeyRecording() } label: { Text("Change…").themeFont(.body) }
+                            if c.hotkeySetting != "fn" { Button { c.setHotkey("fn") } label: { Text("Use fn").themeFont(.body) } }
                         }
                     }
                 }
@@ -711,10 +711,10 @@ private struct ShortcutField: View {
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
-                    Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
+                    Button { model.cancelHotkeyRecording() } label: { Text("Cancel").themeFont(.body) }
                 } else {
-                    Button("Change…") { model.startRecording(target) }.themeFont(.body)
-                    if name != nil { Button("Turn Off") { model.clearShortcut(target) }.themeFont(.body) }
+                    Button { model.startRecording(target) } label: { Text("Change…").themeFont(.body) }
+                    if name != nil { Button { model.clearShortcut(target) } label: { Text("Turn Off").themeFont(.body) } }
                 }
             }
         }
