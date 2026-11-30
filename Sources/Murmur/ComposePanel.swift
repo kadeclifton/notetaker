@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// One Compose run: what was said, what is being written, and how.
 @MainActor
@@ -228,6 +229,9 @@ final class ComposeController: NSObject, NSWindowDelegate {
                                      backing: .buffered, defer: false)
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
+            // The material shows through: the panel floats over your work like a sheet of glass.
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
             panel.isMovableByWindowBackground = true
             panel.isFloatingPanel = true
             panel.level = .floating
@@ -278,10 +282,10 @@ struct ComposeView: View {
     let controller: ComposeController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            styles
-            content
+        VStack(alignment: .leading, spacing: 14) {
+            ComposeHeader(session: session)
+            StylePicker(session: session, restyle: controller.restyle)
+            writing
             if !session.transcript.isEmpty {
                 DisclosureGroup("What I said", isExpanded: $session.showTranscript) {
                     ScrollView {
@@ -290,81 +294,52 @@ struct ComposeView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 110)
+                    .padding(.top, 4)
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
             }
-            Divider()
             buttons
         }
         .padding(.horizontal, 20)
-        .padding(.top, 28)
+        .padding(.top, 30)
         .padding(.bottom, 16)
         .frame(minWidth: 480, minHeight: 320)
+        .background(VisualEffectBackground(material: .popover, cornerRadius: 0).ignoresSafeArea())
+        .tint(Theme.accent)
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkles").foregroundStyle(.purple)
-            Text("Compose").font(.headline)
-            Spacer()
-            switch session.phase {
-            case .transcribing:
-                ProgressView().controlSize(.small)
-                Text("Transcribing…").foregroundStyle(.secondary)
-            case .writing:
-                ProgressView().controlSize(.small)
-                Text("Writing with \(session.modelName)…").foregroundStyle(.secondary).lineLimit(1)
-            case .done:
-                Text([session.timing, session.modelName].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(.secondary).lineLimit(1)
-            case .failed:
-                EmptyView()
-            }
-        }
-        .font(.callout)
-    }
-
-    private var styles: some View {
-        HStack(spacing: 6) {
-            ForEach(ComposeStyle.allCases, id: \.self) { style in
-                Button(style.title) { controller.restyle(style) }
-                    .buttonStyle(.bordered)
-                    .tint(style == session.style ? .purple : nil)
-                    .controlSize(.small)
-                    .disabled(session.transcript.isEmpty)
-            }
-            if !session.styleNote.isEmpty {
-                Text(session.styleNote).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
+    /// The writing on a card; a caret at its end while the model is still writing.
     @ViewBuilder
-    private var content: some View {
+    private var writing: some View {
         if case let .failed(message) = session.phase {
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Theme.attention)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if session.editing {
-            TextEditor(text: $session.text)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-        } else {
-            ScrollView {
-                Text(Self.rendered(shownText))
-                    .font(.body)
-                    .foregroundStyle(session.text.isEmpty ? Color.secondary : Color.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if session.editing {
+                TextEditor(text: $session.text)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+            } else {
+                ScrollView {
+                    Text(Self.rendered(shownText, caret: session.phase == .writing))
+                        .font(.system(size: 14))
+                        .lineSpacing(2)
+                        .foregroundStyle(session.text.isEmpty ? Color.secondary : Color.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
             }
-            .frame(maxHeight: .infinity)
         }
+        .frame(maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .strokeBorder(session.editing ? Theme.accent.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: session.editing ? 1.5 : 0.5))
     }
 
     private var shownText: String {
@@ -377,27 +352,117 @@ struct ComposeView: View {
     }
 
     private var buttons: some View {
-        HStack {
-            Button("Try Again") { controller.retry() }
+        HStack(spacing: 8) {
+            Button { controller.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }
+                .keyboardShortcut("r", modifiers: .command)
+                .help("Write it again (⌘R)")
                 .disabled(session.isBusy || session.transcript.isEmpty)
-            Button(session.editing ? "Done Editing" : "Edit") { session.editing.toggle() }
-                .disabled(session.isBusy)
-            Spacer()
-            Text("Saved in your Compose Library").font(.caption).foregroundStyle(.tertiary)
+            Button { session.editing.toggle() } label: {
+                Label(session.editing ? "Done" : "Edit", systemImage: session.editing ? "checkmark" : "pencil")
+            }
+            .keyboardShortcut("e", modifiers: .command)
+            .help(session.editing ? "Done editing (⌘E)" : "Edit it before it goes in (⌘E)")
+            .disabled(session.isBusy)
+            Spacer(minLength: 8)
+            if session.entry != nil {
+                Label("In your Library", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .help("Every piece is kept in the Library with what you said")
+            }
             Button("Close") { controller.dismiss() }
                 .keyboardShortcut(.cancelAction)
             Button("Copy") { controller.copy() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .help("Copy it and close (⇧⌘C)")
                 .disabled(session.output.isEmpty)
             Button("Insert") { controller.insert() }
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .help("Put it where you were typing (⏎)")
                 .disabled(session.isBusy || session.output.isEmpty)
+        }
+        .controlSize(.regular)
+    }
+
+    /// Bold, italics and links show as such; line breaks and list markers stay as written. A caret
+    /// in Murmur's blue follows the text while it streams in.
+    static func rendered(_ text: String, caret: Bool = false) -> AttributedString {
+        var result = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        if caret {
+            var mark = AttributedString(" ▍")
+            mark.foregroundColor = Theme.accent
+            result.append(mark)
+        }
+        return result
+    }
+}
+
+/// The mark, the title, and what it is doing or how long it took.
+private struct ComposeHeader: View {
+    @ObservedObject var session: ComposeSession
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Theme.gradient)
+                .frame(width: 26, height: 26)
+                .overlay { Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white) }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Compose").font(.headline)
+                if !session.styleNote.isEmpty {
+                    Text(session.styleNote.prefix(1).uppercased() + session.styleNote.dropFirst())
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            progress.font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
-    /// Bold, italics and links show as such; line breaks and list markers stay as written.
-    static func rendered(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+    @ViewBuilder
+    private var progress: some View {
+        switch session.phase {
+        case .transcribing:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Transcribing…") }
+        case .writing:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Writing with \(session.modelName)…") }
+        case .done:
+            Text([session.timing, session.modelName].compactMap { $0 }.joined(separator: " · "))
+        case .failed:
+            EmptyView()
+        }
+    }
+}
+
+/// One chip a style; the chosen one in Murmur's colors. Picking another writes it again that way.
+private struct StylePicker: View {
+    @ObservedObject var session: ComposeSession
+    let restyle: (ComposeStyle) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(ComposeStyle.allCases, id: \.self) { style in
+                Button { restyle(style) } label: { chip(style, chosen: style == session.style) }
+                    .buttonStyle(.plain)
+                    .disabled(session.transcript.isEmpty)
+                    .accessibilityAddTraits(style == session.style ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func chip(_ style: ComposeStyle, chosen: Bool) -> some View {
+        Text(style.title)
+            .font(.system(size: 12, weight: chosen ? .semibold : .regular))
+            .foregroundStyle(chosen ? Color.white : Color.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(chosen ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.07))))
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.15), value: chosen)
     }
 }
 #endif

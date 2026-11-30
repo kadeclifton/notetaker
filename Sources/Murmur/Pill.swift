@@ -3,6 +3,7 @@ import AppKit
 import QuartzCore
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
 /// What the floating pill shows.
 enum PillPhase: Equatable {
@@ -453,20 +454,25 @@ private struct DoneMark: View {
 }
 
 /// The last 1.2 seconds of your voice, newest on the right; older bars fade out to the left.
+/// Drawn in one pass at each reading (20 a second while recording), not as 24 animated views.
 private struct Waveform: View {
     var levels: [Float]
 
+    static let bar: CGFloat = 2
+    static let gap: CGFloat = 1.5
+
     var body: some View {
-        HStack(alignment: .center, spacing: 1.5) {
-            ForEach(levels.indices, id: \.self) { index in
-                Capsule()
-                    .frame(width: 2, height: Self.height(levels[index]))
-                    .opacity(Self.fade(index: index, count: levels.count))
+        Canvas { context, size in
+            for (index, level) in levels.enumerated() {
+                let height = Self.height(level)
+                let rect = CGRect(x: CGFloat(index) * (Self.bar + Self.gap), y: (size.height - height) / 2,
+                                  width: Self.bar, height: height)
+                context.opacity = Self.fade(index: index, count: levels.count)
+                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .foreground)
             }
         }
-        .frame(height: 16)
+        .frame(width: CGFloat(levels.count) * (Self.bar + Self.gap) - Self.gap, height: 16)
         .foregroundStyle(.primary)
-        .animation(.easeOut(duration: 0.08), value: levels)
         .accessibilityHidden(true)
     }
 
@@ -486,35 +492,9 @@ private struct Waveform: View {
 
 /// Murmur's own 13 bars, a ripple running through them while it works. Still with Reduce Motion.
 private struct ThinkingBars: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
-            let time: TimeInterval = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 1.5) {
-                ForEach(MenuBarIcon.heights.indices, id: \.self) { index in
-                    let wave: Double = Self.wave(index: index, time: time)
-                    Capsule()
-                        .frame(width: 2, height: Self.barHeight(index: index, wave: wave))
-                        .opacity(0.45 + 0.55 * wave)
-                }
-            }
-        }
-        .frame(height: 16)
-        .foregroundStyle(.primary)
-        .accessibilityHidden(true)
-    }
-
-    /// 0...1: a crest that travels left to right about once a second.
-    static func wave(index: Int, time: TimeInterval) -> Double {
-        let x: Double = Double(index) / Double(MenuBarIcon.heights.count - 1)
-        let phase: Double = x - time * 1.1
-        return 0.5 + 0.5 * sin(2 * Double.pi * phase)
-    }
-
-    static func barHeight(index: Int, wave: Double) -> CGFloat {
-        let base = Double(MenuBarIcon.heights[index])
-        return CGFloat(3 + 11 * base * (0.6 + 0.4 * wave))
+        BrandBars(height: 16, fill: .foreground, animating: true)
+            .foregroundStyle(.primary)
     }
 }
 
@@ -524,9 +504,9 @@ private struct ModeTag: View {
 
     static func color(_ mode: DictationMode) -> Color {
         switch mode {
-        case .compose: return Color.purple
-        case .edit: return Color.orange
-        case .dictate, .clean: return Color.blue
+        case .compose: return Theme.violet
+        case .edit: return Theme.attention
+        case .dictate, .clean: return Theme.accent
         }
     }
 

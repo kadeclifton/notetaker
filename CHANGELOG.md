@@ -3,6 +3,27 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](https://github.com/kadeclifton/notetaker/releases).
 
+## 0.3.0
+
+- **A new menu bar panel.** Click Murmur's bars for a panel like Control Center: Murmur's state,
+  switches for Dictation and Meeting Notes (with the meeting's live clock), today's words and your
+  week, the keys for each mode, recent dictations to copy again, and Library, Snippets, Words,
+  Settings and Quit along the bottom. It opens instantly and never takes you out of the app you are
+  typing in. Right-click for a short classic menu.
+- **A cleaner offer to take notes.** When a call starts, a banner slides in at the top right with
+  the call app's own icon; it stays while your pointer is on it. The offer to stop when a call ends
+  looks the same.
+- **The meeting window shows what matters.** A big live clock, a pin to keep it on top beside the
+  call, and any problem with the recording (like call audio stopping) right in the window.
+- **Murmur's colors everywhere.** The violet and blue of its icon now run through the pill,
+  Compose, Settings, Setup and the widget, instead of the system purple.
+- **Change the paste-last and meeting shortcuts in Settings.** Click Change… and press the keys, or
+  Turn Off. No more editing the settings file.
+- **Accurate to the second.** The meeting clock in the menu bar ticks every second instead of
+  jumping by two, and How to Use shows your actual shortcuts and modes.
+- **Lighter drawing.** The pill's waveform and the working animation are each drawn in one pass,
+  and Compose has style chips, a caret while it writes, and shortcuts for every button.
+
 ## 0.2.8
 
 - **Much lighter on battery in the background.** Murmur no longer wakes up every second while you

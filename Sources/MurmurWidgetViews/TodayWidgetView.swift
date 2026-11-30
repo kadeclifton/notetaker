@@ -54,14 +54,14 @@ public struct TodayWidgetView: View {
     }
 }
 
-/// The widget's background: the window color with a faint wash of Murmur's purple.
+/// The widget's background: the window color with a faint wash of Murmur's violet and blue.
 public struct WidgetBackground: View {
     public init() {}
 
     public var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-            LinearGradient(colors: [Color.purple.opacity(0.16), Color.purple.opacity(0.02)],
+            LinearGradient(colors: [Theme.violet.opacity(0.16), Theme.sky.opacity(0.03)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -148,14 +148,14 @@ private struct MeetingPanel: View {
                             .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    PillLink(title: "Start Notes", systemImage: "record.circle", tint: .purple, link: .startMeeting)
+                    PillLink(title: "Start Notes", systemImage: "record.circle", tint: Theme.accent, link: .startMeeting)
                 }
             } else {
                 Text("Meeting Notes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text("Transcribe a call and get a summary with action items.")
                     .font(.caption).lineLimit(3)
                 Spacer(minLength: 4)
-                PillLink(title: "Start Notes", systemImage: "record.circle", tint: .purple, link: .startMeeting)
+                PillLink(title: "Start Notes", systemImage: "record.circle", tint: Theme.accent, link: .startMeeting)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -215,7 +215,7 @@ private struct WeekBars: View {
     }
 
     static func style(isToday: Bool) -> AnyShapeStyle {
-        isToday ? AnyShapeStyle(Color.purple.gradient) : AnyShapeStyle(.quaternary)
+        isToday ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(.quaternary)
     }
 
     static func height(words: Int, most: Int, room: CGFloat) -> CGFloat {
@@ -238,7 +238,7 @@ private struct BrandMark: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .foregroundStyle(Color.purple.gradient)
+        .foregroundStyle(Theme.gradient)
         .widgetAccentable()
         .accessibilityHidden(true)
     }

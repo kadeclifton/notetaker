@@ -2,19 +2,25 @@
 import AppKit
 import SwiftUI
 import MurmurCore
+import MurmurWidgetViews
 
-/// The meeting transcript as it is written, refreshed every couple of seconds.
+/// The meeting transcript as it is written, refreshed every couple of seconds while it is open.
 @MainActor
 final class MeetingLiveWindowController {
     let model = MeetingLiveModel()
     private var window: NSWindow?
     private var timer: Timer?
 
+    init() {
+        model.onPin = { [weak self] pinned in self?.window?.level = pinned ? .floating : .normal }
+    }
+
     func show(controller: DictationController) {
         model.controller = controller
         model.refresh()
         makeWindow()
         timer?.invalidate()
+        // Only while the window is open: the transcript grows about every 30 s, the clock ticks by itself.
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -26,8 +32,8 @@ final class MeetingLiveWindowController {
     }
 
     /// Sample turns without a meeting, for the screenshot tests.
-    func showPreview(turns: [MeetingSegment], elapsed: TimeInterval, pending: Int) -> NSWindow? {
-        model.preview(turns: turns, elapsed: elapsed, pending: pending)
+    func showPreview(turns: [MeetingSegment], elapsed: TimeInterval, pending: Int, warning: String? = nil) -> NSWindow? {
+        model.preview(turns: turns, elapsed: elapsed, pending: pending, warning: warning)
         makeWindow()
         window?.makeKeyAndOrderFront(nil)
         return window
@@ -36,12 +42,15 @@ final class MeetingLiveWindowController {
     private func makeWindow() {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 620),
-                                  styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                  backing: .buffered, defer: false)
             window.title = "Meeting Transcript"
             window.contentView = NSHostingView(rootView: MeetingLiveView(model: model))
+            window.contentMinSize = NSSize(width: 380, height: 320)
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("MurmurMeetingLive")
             if window.frame.origin == .zero { window.center() }
+            window.level = model.pinned ? .floating : .normal
             self.window = window
         }
     }
@@ -51,14 +60,23 @@ final class MeetingLiveWindowController {
 final class MeetingLiveModel: ObservableObject {
     weak var controller: DictationController?
     @Published private(set) var turns: [MeetingSegment] = []
-    @Published private(set) var elapsed: TimeInterval = 0
-    /// When the recording started, for a clock that ticks every second between refreshes.
+    /// When the recording started: the clock counts from it, so it is right to the second.
     @Published private(set) var started: Date?
     @Published private(set) var pending = 0
     @Published private(set) var status: String?
     @Published private(set) var recording = false
+    /// The latest problem with the recording ("Call audio stopped…"), so it is seen while it matters.
+    @Published private(set) var warning: String?
     /// The finished meeting's summary to copy, once it is written.
     @Published private(set) var summary: String?
+    /// Floats above other windows, to keep the transcript beside the call.
+    @Published var pinned = UserDefaults.standard.bool(forKey: "meetingLivePinned") {
+        didSet {
+            UserDefaults.standard.set(pinned, forKey: "meetingLivePinned")
+            onPin?(pinned)
+        }
+    }
+    var onPin: ((Bool) -> Void)?
     private var summaryRead = false
     private(set) var fileURL: URL?
 
@@ -73,15 +91,14 @@ final class MeetingLiveModel: ObservableObject {
             recording = true
             let latest = meeting.liveTranscript.turns()
             if latest != turns { turns = latest }
-            elapsed = meeting.elapsed
-            let start = Date().addingTimeInterval(-meeting.elapsed)
-            // Only move it when it drifts, so the clock does not jitter at each refresh.
-            if abs((started ?? .distantPast).timeIntervalSince(start)) > 1.5 { started = start }
+            if started != meeting.startedAt { started = meeting.startedAt }
             pending = meeting.piecesPending
+            warning = meeting.warnings.last
             fileURL = meeting.fileURL
         } else {
             recording = false
             started = nil
+            warning = nil
             // Once the meeting has finished writing (no status left), read its summary once.
             if !summaryRead, status == nil, let fileURL, let text = try? String(contentsOf: fileURL, encoding: .utf8) {
                 summaryRead = true
@@ -93,11 +110,11 @@ final class MeetingLiveModel: ObservableObject {
     func stop() { controller?.stopMeeting() }
 
     /// A meeting in progress, made up: for the screenshot tests.
-    func preview(turns: [MeetingSegment], elapsed: TimeInterval, pending: Int) {
+    func preview(turns: [MeetingSegment], elapsed: TimeInterval, pending: Int, warning: String?) {
         controller = nil
         self.turns = turns
-        self.elapsed = elapsed
         self.pending = pending
+        self.warning = warning
         status = nil
         recording = true
         started = Date().addingTimeInterval(-elapsed)
@@ -125,7 +142,7 @@ private struct MeetingLiveView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.turns.count)
                 .animation(.easeOut(duration: 0.2), value: model.pending > 0)
@@ -133,12 +150,20 @@ private struct MeetingLiveView: View {
             .overlay {
                 if model.turns.isEmpty { emptyState }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { statusBar }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    MeetingHeader(model: model)
+                    if let warning = model.warning { WarningStrip(text: warning) }
+                }
+                .background(.bar)
+                .overlay(alignment: .bottom) { Divider() }
+            }
             .onChange(of: model.turns.count) { _, count in
                 withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
             }
         }
         .frame(minWidth: 380, minHeight: 300)
+        .tint(Theme.accent)
     }
 
     private var emptyState: some View {
@@ -151,36 +176,95 @@ private struct MeetingLiveView: View {
                  : "Start Meeting Notes from the menu bar or with its shortcut.")
         }
     }
+}
 
-    /// Recording light, clock and the actions, on a bar the transcript scrolls under.
-    private var statusBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 9))
-                .foregroundStyle(model.recording ? Color.red : Color.secondary)
-                .symbolEffect(.pulse, options: .repeating, isActive: model.recording && model.status == nil)
-                .accessibilityHidden(true)
-            if let status = model.status {
-                Text(status).font(.headline)
-            } else if model.recording, let started = model.started {
-                Text("Recording").font(.headline)
-                Text(started, style: .timer).monospacedDigit().foregroundStyle(.secondary)
-            } else {
-                Text("Meeting ended").font(.headline)
-            }
-            Spacer()
+/// Under the title bar: the recording light and clock, then the actions.
+private struct MeetingHeader: View {
+    @ObservedObject var model: MeetingLiveModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            state
+            Spacer(minLength: 8)
+            Toggle(isOn: $model.pinned) { Image(systemName: model.pinned ? "pin.fill" : "pin") }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .help(model.pinned ? "Stop keeping this window on top" : "Keep this window on top, beside the call")
+                .accessibilityLabel("Keep on top")
             if model.summary != nil { CopyButton(title: "Copy Summary", text: model.summary) }
-            if model.fileURL != nil { Button("Open Notes") { model.openFile() } }
+            if model.fileURL != nil, !model.recording { Button("Open Notes") { model.openFile() } }
             if model.recording && model.status == nil {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .tint(Theme.recording)
+                    .help("Stop and write the summary")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 16)
+        .padding(.trailing, 14)
         .padding(.vertical, 10)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder
+    private var state: some View {
+        if let status = model.status {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(status).font(.headline)
+            }
+        } else if model.recording, let started = model.started {
+            HStack(spacing: 10) {
+                RecordingLight()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Recording").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.recording)
+                    Text(started, style: .timer)
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                if model.pending > 0 {
+                    Text("Transcribing…").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Label("Meeting ended", systemImage: "checkmark.circle.fill")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A red light with a soft halo that breathes. Still with Reduce Motion.
+private struct RecordingLight: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var on = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.recording.opacity(0.25)).frame(width: 20, height: 20)
+                .scaleEffect(on ? 1 : 0.6)
+                .opacity(on ? 0.4 : 1)
+            Circle().fill(Theme.recording).frame(width: 9, height: 9)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: on)
+        .onAppear { if !reduceMotion { on = true } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The latest problem with the recording, in orange, under the header.
+private struct WarningStrip: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(Theme.attention)
+            .lineLimit(3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Theme.attention.opacity(0.1))
     }
 }
 #endif

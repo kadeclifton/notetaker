@@ -1,17 +1,29 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import MurmurCore
+import MurmurWidgetViews
 
-/// A one-page cheat sheet: the three hotkey modes, hands-free, Esc, Compose styles and where things
-/// are kept. Shown once when Murmur is first ready, and from Settings any time.
+/// What the cheat sheet shows: read from the settings, so every key on it is the one that works.
+struct HowToContent {
+    var hotkey = "fn"
+    /// The key combinations and what each does now: ("fn⌃", .clean). Just the hotkey when it is a shortcut.
+    var modes: [(keys: String, mode: DictationMode)] = []
+    var hasModes = true
+    var pasteLast: String?
+    var meeting: String?
+}
+
+/// A one-page cheat sheet: the modes, hands-free, Esc, the shortcuts and what to say. Shown once
+/// when Murmur is first ready, and from Settings any time.
 @MainActor
 final class HowToWindowController {
     private var window: NSWindow?
 
-    func show(hotkey: String, hasModes: Bool) {
-        let view = HowToView(hotkey: hotkey, hasModes: hasModes) { [weak self] in self?.window?.close() }
+    func show(_ content: HowToContent) {
+        let view = HowToView(content: content) { [weak self] in self?.window?.close() }
         if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "How to Use Murmur"
             window.isReleasedWhenClosed = false
@@ -25,71 +37,101 @@ final class HowToWindowController {
 }
 
 private struct HowToView: View {
-    let hotkey: String
-    let hasModes: Bool
+    let content: HowToContent
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Talk anywhere you can type.").font(.title2.weight(.semibold))
-
-            section("Hold a key, talk, let go") {
-                row(hotkey, "Exactly what you said, as fast as possible.")
-                if hasModes {
-                    row(hotkey + "⌃", "Cleaned up: no \"um\"s, proper punctuation, your words.")
-                    row(hotkey + "⌃⌥", "Compose: ramble it out, and it's written up in a preview. ⏎ inserts it.")
-                    row(hotkey + "⇧", "Edit: select text, then say what to change (\"make it shorter\"). It's replaced.")
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Talk anywhere you can type.").font(.title2.weight(.semibold))
+                    Text("Hold a key, talk, let go. Your words appear where the cursor is.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
 
-            section("More") {
-                row("Double-tap \(hotkey)", "Hands-free: keep talking with nothing held. Tap \(hotkey) again to finish.")
-                row("Esc", "Cancel a recording, or stop one that's still being transcribed.")
-                row("⌃⌥V", "Paste your last dictation again, anywhere.")
-                row("⌃⌥M", "Start Meeting Notes from anywhere; press it again to stop and write the summary.")
-                row("\"New line\"", "Say \"new line\" or \"new paragraph\" to break lines while you dictate.")
-                row("\"Scratch that\"", "Say it on its own to undo the last dictation; end a sentence with it to drop that one.")
-                row("Snippets", "Say a phrase like \"my email\" and saved text goes in instead. Set them in Settings.")
-                if hasModes {
-                    row("\"…as bullet points\"", "Tell Compose the form you want: an email, a message, bullets, a prompt.")
+            HowToCard(title: "Hold, talk, let go") {
+                ForEach(Array(content.modes.enumerated()), id: \.offset) { _, entry in
+                    HowToRow(keys: entry.keys, text: Self.describe(entry.mode))
                 }
             }
 
-            section("Where things are") {
-                row("Menu bar wave", "Recent dictations, the Library (Compose pieces and meetings), Meeting Notes, Settings.")
-                row("Settings… ⌘,", "Hotkey, microphone, speech model, Neural Engine, vocabulary, snippets, meetings.")
+            HowToCard(title: "While you talk") {
+                HowToRow(keys: "Double-tap \(content.hotkey)", text: "Hands-free: keep talking with nothing held. Tap \(content.hotkey) again to finish.")
+                HowToRow(keys: "esc", text: "Cancel a recording, or stop one that's still being transcribed.")
+                HowToRow(keys: "\u{201C}New line\u{201D}", text: "Or \u{201C}new paragraph\u{201D}, to break lines as you go.")
+                HowToRow(keys: "\u{201C}Scratch that\u{201D}", text: "On its own, undoes the last dictation; at the end of a sentence, drops that one.")
+                if content.hasModes {
+                    HowToRow(keys: "\u{201C}…as bullets\u{201D}", text: "Tell Compose the form you want: an email, a message, bullets, a prompt.")
+                }
             }
 
-            Spacer(minLength: 0)
+            HowToCard(title: "Anywhere") {
+                if let pasteLast = content.pasteLast {
+                    HowToRow(keys: pasteLast, text: "Type your last dictation again.")
+                }
+                if let meeting = content.meeting {
+                    HowToRow(keys: meeting, text: "Start Meeting Notes; press it again to stop and write the summary.")
+                }
+                HowToRow(keys: "Snippets", text: "Say a phrase like \u{201C}my email\u{201D} and saved text goes in instead.")
+                HowToRow(keys: "Menu bar", text: "Click Murmur's bars: today's words, meeting notes, recent dictations, the Library.")
+            }
+
             HStack {
-                Text("Open this again from Settings… → About → How to Use Murmur.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Open this again from Settings → About.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Got It", action: close).keyboardShortcut(.defaultAction)
+                Button("Got It", action: close)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+        .tint(Theme.accent)
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            content()
+    static func describe(_ mode: DictationMode) -> String {
+        switch mode {
+        case .dictate: return "Exactly what you said, as fast as possible."
+        case .clean: return "Cleaned up: no \u{201C}um\u{201D}s, proper punctuation, still your words."
+        case .compose: return "Compose: talk it through, and it's written up in a preview. ⏎ puts it in."
+        case .edit: return "Edit: select text, then say what to change (\u{201C}make it shorter\u{201D}). It's replaced."
         }
     }
+}
 
-    private func row(_ keys: String, _ text: String) -> some View {
+private struct HowToCard<Rows: View>: View {
+    let title: String
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            GroupLabel(title)
+            rows
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+private struct HowToRow: View {
+    let keys: String
+    let text: String
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(keys)
                 .font(.system(.callout, design: .rounded).weight(.semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.12)))
-                .frame(minWidth: 130, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.accent.opacity(0.14)))
+                .frame(minWidth: 140, alignment: .leading)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

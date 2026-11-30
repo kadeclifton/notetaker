@@ -598,6 +598,30 @@ final class DictationController {
         onChange?()
     }
 
+    /// While Settings records a new shortcut, the current ones must not fire (pressing ⌃⌥V there
+    /// would paste your last dictation instead of being recorded).
+    func pauseShortcuts() {
+        pasteLastShortcut.unregister()
+        meetingShortcut.unregister()
+    }
+
+    func resumeShortcuts() {
+        _ = pasteLastShortcut.register(config.insertion.pasteLastShortcut, action: { [weak self] in self?.pasteLastAgain() })
+        _ = meetingShortcut.register(config.meeting.shortcut, action: { [weak self] in self?.toggleMeeting() })
+    }
+
+    /// Sets the paste-last-again shortcut ("ctrl+option+v"), or turns it off with "".
+    func setPasteLastShortcut(_ name: String) {
+        editSettings("insertion", "pasteLastShortcut", json: ConfigFileEdit.quoted(name)) { $0.insertion.pasteLastShortcut == name }
+        resumeShortcuts()
+    }
+
+    /// Sets the Meeting Notes shortcut ("ctrl+option+m"), or turns it off with "".
+    func setMeetingShortcut(_ name: String) {
+        editSettings("meeting", "shortcut", json: ConfigFileEdit.quoted(name)) { $0.meeting.shortcut == name }
+        resumeShortcuts()
+    }
+
     func setHotkey(_ name: String) {
         do {
             _ = try HotkeySpec.parse(name)
@@ -858,7 +882,16 @@ final class DictationController {
 
     func showHowTo() {
         UserDefaults.standard.set(true, forKey: "howToShown")
-        howTo.show(hotkey: hotkeyDescription, hasModes: hasModes)
+        howTo.show(howToContent)
+    }
+
+    /// The cheat sheet's keys, from the settings as they are now.
+    var howToContent: HowToContent {
+        let modes: [(keys: String, mode: DictationMode)] = hasModes
+            ? ModeKeys.allCases.map { ($0.label(hotkey: hotkeyDescription), config.modes.mode(for: $0)) }
+            : [(hotkeyDescription, config.modes.hotkey)]
+        return HowToContent(hotkey: hotkeyDescription, modes: modes, hasModes: hasModes,
+                            pasteLast: pasteLastShortcutName, meeting: meetingShortcutName)
     }
 
     /// Once, when Murmur is first ready to use.
