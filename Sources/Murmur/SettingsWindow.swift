@@ -468,6 +468,7 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -589,6 +590,7 @@ private struct SpeechTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
     }
 
     private static let unloadChoices: [Double] = [5, 15, 30, 0]
@@ -780,6 +782,7 @@ private struct WritingTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -838,9 +841,18 @@ private struct SnippetsTab: View {
                 }
                 ForEach($model.snippets) { $draft in
                     HStack(alignment: .center, spacing: Theme.Space.m) {
+                        // Plain, in the same box as the editor beside it: the system's rounded
+                        // field is gray on macOS 15 and white on 26, the editor white on both.
                         TextField("my email", text: $draft.say)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
+                            .themeFont(.body)
                             .labelsHidden()
+                            .padding(.horizontal, Theme.Space.s)
+                            .padding(.vertical, Theme.Space.xs)
+                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                .strokeBorder(Theme.stroke, lineWidth: 1))
                             .frame(width: 150)
                             .accessibilityLabel("Phrase to say")
                         TextEditor(text: $draft.insert)
@@ -886,6 +898,7 @@ private struct SnippetsTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -926,6 +939,7 @@ private struct MeetingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
     }
 }
 
@@ -1012,6 +1026,7 @@ private struct AboutTab: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(TextSizedButtonStyle())
         .confirmationDialog("Remove Murmur from this Mac?", isPresented: $confirmRemove) {
             Button("Remove Murmur", role: .destructive) { c.removeMurmur() }
         } message: {

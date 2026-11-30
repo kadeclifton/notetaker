@@ -30,6 +30,14 @@ final class LibraryWindowController {
         // Murmur has no Dock icon; bring the window forward explicitly.
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // The search field would otherwise take focus by itself and look active (blue ring, caret),
+        // as in Settings. Again on the next turn: switching section can rebuild the list and hand
+        // the field focus after this.
+        window?.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window, window.firstResponder is NSText else { return }
+            window.makeFirstResponder(nil)
+        }
     }
 
     /// Picks up a piece Compose just saved, if the window is open.
@@ -282,7 +290,9 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label(model.entries.isEmpty ? "Nothing composed yet" : "Pick a piece", systemImage: "sparkles")
             } description: {
+                // Narrower than the pane, so the lines come out even instead of leaving one word.
                 Text("Hold your hotkey with ⌃ and ⌥ and talk it through. Everything Compose writes is kept here, with what you said.")
+                    .frame(maxWidth: 300)
             } actions: {
                 Button("Open Library Folder") { model.openFolder() }
             }

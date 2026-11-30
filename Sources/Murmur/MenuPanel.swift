@@ -130,8 +130,11 @@ final class MenuModel: ObservableObject {
 struct MenuPanelView: View {
     let state: MenuState
     let actions: MenuActions
-    /// On a screen too short for all of it, everything above the footer scrolls; the footer (and
-    /// Quit) stays in reach.
+    /// Without the key reminders: the first thing to go when the panel doesn't fit (a short screen,
+    /// or Larger text).
+    var compact = false
+    /// On a screen too short for all of it, everything above the update banner and the footer
+    /// scrolls; those (and Quit) stay in reach.
     var scrollsBody = false
     @Environment(\.textScale) private var textScale
     @Environment(\.menuHighlight) private var highlight
@@ -146,10 +149,12 @@ struct MenuPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             if scrollsBody {
-                ScrollView { sections }.scrollIndicators(.hidden)
+                ScrollView { sections }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
             } else {
                 sections
             }
+            // Pinned with the footer, so a scrolling body never cuts it in half.
+            if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
             Divider().padding(.horizontal, -4)
             MenuFooter(state: state, actions: actions)
         }
@@ -168,9 +173,8 @@ struct MenuPanelView: View {
             if case let .recording(_, warning) = state.meeting { MeetingExtras(warning: warning, actions: actions) }
             TodayCard(state: state)
             // During a meeting the meeting matters more than the key reminders.
-            if state.enabled && !state.hints.isEmpty && !recording { HintsGrid(hints: state.hints) }
+            if state.enabled && !state.hints.isEmpty && !recording && !compact { HintsGrid(hints: state.hints) }
             RecentList(state: state, actions: actions, limit: state.update == .none ? 3 : 2)
-            if state.update != .none { UpdateBanner(update: state.update, actions: actions) }
         }
     }
 
@@ -741,6 +745,9 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
+        // fittingSize above can still describe the previous state or text size (SwiftUI applies a
+        // new state, or a Text Size change, on its next update). Measure again once it has.
+        fitContent()
     }
 
     /// The content changed while open (a meeting started, a dictation went in): fit it, keeping the top edge.
@@ -782,7 +789,8 @@ struct MenuPanelRoot: View {
         // On a short screen the window is capped: the panel scrolls above a footer that stays put.
         ViewThatFits(in: .vertical) {
             MenuPanelView(state: model.state, actions: actions)
-            MenuPanelView(state: model.state, actions: actions, scrollsBody: true)
+            MenuPanelView(state: model.state, actions: actions, compact: true)
+            MenuPanelView(state: model.state, actions: actions, compact: true, scrollsBody: true)
         }
         .panelSurface()
         .followsTextSize()
