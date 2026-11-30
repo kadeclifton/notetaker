@@ -24,7 +24,7 @@ final class SetupWindowController {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Set up Murmur"
-            window.contentView = NSHostingView(rootView: view)
+            window.contentView = NSHostingView(rootView: view.followsTextSize())
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
@@ -193,9 +193,10 @@ struct SetupView: View {
     @ObservedObject var downloader: ModelDownloader
     let actions: SetupActions
     @State private var choice: WhisperModelOption = .recommended()
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
             header
 
             if model.usesLocalWhisper {
@@ -247,7 +248,7 @@ struct SetupView: View {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Test box: dictate here to check Murmur works")
                     if !model.tried, let issue = model.lastIssue {
-                        Text("What went wrong: " + issue).font(.caption).foregroundStyle(.red)
+                        InlineMessage(kind: .error, text: "What went wrong: " + issue)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -256,20 +257,20 @@ struct SetupView: View {
 
             if !(model.accessibility && model.inputMonitoring) {
                 Text("Already switched on in System Settings but still not ticked here? After an update the old switch no longer applies.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 Button("Reset Murmur's Permissions and Ask Again") { actions.resetPermissions() }
                     .controlSize(.small)
             }
 
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").font(.subheadline.weight(.semibold))
-                Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").font(.caption).foregroundStyle(.secondary)
+                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
+                Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
                 if let local = model.localLLM {
-                    Text("Found \(local)").font(.caption).foregroundStyle(.secondary)
+                    Text("Found \(local)").captionStyle()
                 } else {
                     Text("Install Ollama (brew install ollama, then ollama serve) and run  ollama pull qwen3:4b  for cleanup and  ollama pull \(LocalLLM.suggestedComposeModel())  for compose. On an 8 GB Mac, qwen3:4b alone.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .captionStyle()
                 }
             }
 
@@ -284,15 +285,15 @@ struct SetupView: View {
             }
             HStack {
                 if model.ready {
-                    Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.readyText)
                     Button("How to Use…") { actions.showHowTo() }
                 }
                 Spacer()
                 Button("Open Settings File") { actions.openSettingsFile() }
             }
         }
-        .padding(24)
-        .frame(width: 560)
+        .padding(Theme.Space.xxl)
+        .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
         .onAppear { if model.modelInstalled, let current = model.currentModel { choice = current } }
@@ -300,17 +301,17 @@ struct SetupView: View {
 
     private var header: some View {
         let progress = model.progress
-        return HStack(alignment: .center, spacing: 14) {
+        return HStack(alignment: .center, spacing: Theme.Space.l) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").font(.title2.weight(.semibold))
+                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").themeFont(.title)
                 Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                 HStack(spacing: 8) {
                     ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
                         .progressViewStyle(.linear)
                         .frame(maxWidth: 220)
-                    Text("\(progress.done) of \(progress.total) done").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(progress.done) of \(progress.total) done").captionStyle().monospacedDigit()
                 }
                 .padding(.top, 2)
             }
@@ -341,11 +342,11 @@ struct SetupView: View {
             case let .downloading(option, progress):
                 HStack {
                     ProgressView(value: progress)
-                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").font(.caption).monospacedDigit()
+                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
                     Button("Cancel") { actions.cancelDownload() }
                 }
             case let .failed(message):
-                Text(message).font(.caption).foregroundStyle(.red)
+                InlineMessage(kind: .error, text: message)
                 Button("Try Again") { actions.download(choice) }
             case .idle:
                 Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
@@ -363,19 +364,19 @@ struct SetupView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
-                .font(.title3)
+                .themeFont(.section)
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(title).themeFont(.headline)
+                Text(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(Theme.Space.m)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
         .animation(.easeOut(duration: 0.2), value: done)

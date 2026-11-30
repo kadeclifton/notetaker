@@ -52,6 +52,10 @@ final class LibraryModel: ObservableObject {
     @Published var section: LibrarySection = .compose
     @Published private(set) var meetings: [MeetingFile] = []
     @Published var meetingSelection: URL?
+    /// Reading the folders; the lists show a spinner rather than "nothing yet" meanwhile.
+    @Published private(set) var isLoading = false
+    /// Only the latest reload's result is used, if two overlap.
+    private var loadGeneration = 0
     var store: LibraryStore?
     var meetingStore: MeetingStore?
 
@@ -76,12 +80,28 @@ final class LibraryModel: ObservableObject {
 
     var selected: LibraryEntry? { entries.first { $0.id == selection } }
 
+    /// Reads both folders off the main thread, at once, so a big library never holds up the window.
     func reload() {
         flush()
-        entries = store?.list() ?? []
-        if selected == nil { selection = entries.first?.id }
-        meetings = meetingStore?.list() ?? []
-        if selectedMeeting == nil { meetingSelection = meetings.first?.url }
+        loadGeneration += 1
+        let generation = loadGeneration
+        let store = self.store
+        let meetingStore = self.meetingStore
+        isLoading = true
+        Task { [weak self] in
+            let pieces = Task.detached(priority: .userInitiated) { store?.list() ?? [] }
+            let notes = Task.detached(priority: .userInitiated) { meetingStore?.list() ?? [] }
+            var loaded = await pieces.value
+            let loadedMeetings = await notes.value
+            guard let self, generation == self.loadGeneration else { return }
+            // An edit typed while it loaded, not yet written, wins over what was on disk.
+            if let dirty = self.dirty, let index = loaded.firstIndex(where: { $0.id == dirty.id }) { loaded[index] = dirty }
+            self.entries = loaded
+            if self.selected == nil { self.selection = loaded.first?.id }
+            self.meetings = loadedMeetings
+            if self.selectedMeeting == nil { self.meetingSelection = loadedMeetings.first?.url }
+            self.isLoading = false
+        }
     }
 
     /// Edits are saved shortly after typing stops (or at once when another piece is edited).
@@ -155,6 +175,7 @@ struct LibraryView: View {
         }
         .frame(minWidth: 720, minHeight: 440)
         .tint(Theme.accent)
+        .followsTextSize()
     }
 
     // MARK: Sidebar
@@ -198,7 +219,11 @@ struct LibraryView: View {
         .listStyle(.sidebar)
         .onDeleteCommand { if let entry = model.selected { model.delete(entry) } }
         .overlay {
-            if model.filtered.isEmpty, !model.query.isEmpty { ContentUnavailableView.search(text: model.query) }
+            if model.isLoading && model.entries.isEmpty {
+                LoadingState()
+            } else if model.filtered.isEmpty, !model.query.isEmpty {
+                ContentUnavailableView.search(text: model.query)
+            }
         }
     }
 
@@ -221,7 +246,11 @@ struct LibraryView: View {
         }
         .listStyle(.sidebar)
         .overlay {
-            if model.filteredMeetings.isEmpty, !model.query.isEmpty { ContentUnavailableView.search(text: model.query) }
+            if model.isLoading && model.meetings.isEmpty {
+                LoadingState()
+            } else if model.filteredMeetings.isEmpty, !model.query.isEmpty {
+                ContentUnavailableView.search(text: model.query)
+            }
         }
     }
 
@@ -229,7 +258,9 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if model.section == .meetings {
+        if model.isLoading && (model.section == .meetings ? model.meetings.isEmpty : model.entries.isEmpty) {
+            LoadingState()
+        } else if model.section == .meetings {
             if let meeting = model.selectedMeeting {
                 MeetingDetail(meeting: meeting, model: model).id(meeting.url)
             } else {
@@ -275,6 +306,19 @@ struct LibraryView: View {
     }
 }
 
+/// While the folders are read: a spinner and what it is doing, not an empty state that flashes.
+private struct LoadingState: View {
+    var body: some View {
+        VStack(spacing: Theme.Space.s) {
+            ProgressView().controlSize(.small)
+            Text("Loading…").captionStyle()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Loading the Library")
+    }
+}
+
 private struct ComposeRow: View {
     let entry: LibraryEntry
 
@@ -283,12 +327,12 @@ private struct ComposeRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(entry.title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(LibraryView.shortDate(entry.created)).font(.caption).foregroundStyle(.secondary)
+                Text(LibraryView.shortDate(entry.created)).captionStyle()
             }
-            Text(Self.preview(entry)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            Text(Self.preview(entry)).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
             HStack(spacing: 6) {
                 StyleChip(style: entry.style)
-                if let app = entry.app { Text(app).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
+                if let app = entry.app { Text(app).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1) }
             }
         }
         .padding(.vertical, 4)
@@ -313,9 +357,9 @@ private struct MeetingRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(meeting.title).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(LibraryView.shortDate(meeting.date)).font(.caption).foregroundStyle(.secondary)
+                Text(LibraryView.shortDate(meeting.date)).captionStyle()
             }
-            Text(LibraryView.preview(meeting)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            Text(LibraryView.preview(meeting)).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
         }
         .padding(.vertical, 4)
     }
@@ -354,11 +398,11 @@ private struct LibraryDetail: View {
             header
             if entry.text.isEmpty && draft.isEmpty {
                 Text("This one was never written (no model, or the panel was closed first). What you said is below; type here to keep your own version.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                     .padding(.horizontal, 24).padding(.bottom, 8)
             }
             TextEditor(text: $draft)
-                .font(.system(size: 14))
+                .themeFont(.reading)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 19)
@@ -370,7 +414,7 @@ private struct LibraryDetail: View {
                 }
                 .frame(maxHeight: 160)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 24)
             .padding(.vertical, 10)
         }
@@ -384,15 +428,15 @@ private struct LibraryDetail: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(entry.title).font(.title2.weight(.bold)).lineLimit(2)
+                Text(entry.title).themeFont(.title).lineLimit(2)
                 HStack(spacing: 10) {
                     StyleChip(style: entry.style)
                     if let app = entry.app { Label(app, systemImage: "macwindow") }
                     Label(entry.created.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                     if let name = entry.model { Label(name, systemImage: "cpu").lineLimit(1) }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .themeFont(.caption)
+                .foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {
@@ -423,21 +467,21 @@ private struct MeetingDetail: View {
                 ForEach(Array(document.sections.dropFirst().enumerated()), id: \.offset) { _, section in
                     if section.title.lowercased() == "transcript" {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Transcript").font(.title3.weight(.semibold))
+                            Text("Transcript").themeFont(.section)
                             MarkdownView(blocks: section.blocks)
                         }
                     } else {
                         Card {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label(section.title, systemImage: section.title.lowercased() == "summary" ? "text.alignleft" : "doc.text")
-                                    .font(.title3.weight(.semibold))
+                                    .themeFont(.section)
                                 MarkdownView(blocks: section.blocks)
                             }
                         }
                     }
                 }
             }
-            .padding(24)
+            .padding(Theme.Space.xxl)
             .frame(maxWidth: 780, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -452,10 +496,10 @@ private struct MeetingDetail: View {
     private func header(details: String?) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(meeting.title).font(.title.weight(.bold)).lineLimit(2)
+                Text(meeting.title).themeFont(.pageTitle).lineLimit(2)
                 Text(details.map { MarkdownView.inline($0) } ?? AttributedString(meeting.date.formatted(date: .long, time: .shortened)))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .themeFont(.callout)
+                    .foregroundStyle(Theme.secondaryText)
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {

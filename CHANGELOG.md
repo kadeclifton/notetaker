@@ -23,6 +23,28 @@ are on the [releases page](https://github.com/kadeclifton/notetaker/releases).
   jumping by two, and How to Use shows your actual shortcuts and modes.
 - **Lighter drawing.** The pill's waveform and the working animation are each drawn in one pass,
   and Compose has style chips, a caret while it writes, and shortcuts for every button.
+- **Easier to read, in light and dark.** Every color used for text now meets the WCAG AA contrast
+  standard: the blue on buttons, warnings in orange, errors in red, and the gray of details (the
+  system's own gray falls short in light mode). Small print is a point larger.
+- **Works from the keyboard.** The panel's tiles and rows, the Compose styles and the banner's
+  close button show a focus ring when you move to them with Tab (with Keyboard navigation on in
+  System Settings), and everything you can click lights up under the pointer.
+- **Says when there is nothing yet, or when it is busy.** Empty Recent, Vocabulary and Corrections
+  lists explain themselves; Check for Updates shows Checking…; a meeting that is starting or
+  writing its summary shows a spinner in the panel; problems show with an icon in their color.
+- **Text size.** Settings → General → Text Size makes everything in Murmur larger (Large or
+  Larger): its windows, the menu bar panel, the pill and the call banner, at once.
+- **Arrow keys in the menu bar panel.** ↑ ↓ ← → move through it like a menu and Return or Space
+  presses the highlighted item, without turning on Keyboard navigation.
+- **Stronger with Increase Contrast.** With Increase Contrast on (System Settings → Accessibility
+  → Display), every text color, outline, fill and focus ring gets stronger.
+- **The pill and the widget read clearly on any wallpaper.** Their secondary text no longer uses
+  the system gray, which can fall to 3:1.
+- **A big Library opens at once.** It reads your files in the background and shows Loading… instead
+  of an empty list meanwhile.
+- **Fits any size.** The panel scrolls on a short screen, Compose's styles scroll sideways in a
+  narrow window, and Settings' numbers stack when the window is small. VoiceOver announces the
+  call banner, which never takes focus.
 
 ## 0.2.8
 
