@@ -77,7 +77,7 @@ final class DictationController {
     }
     /// "0.4 s transcribe + 0.9 s cleanup (Ollama llama3.2:3b)", for the menu.
     private(set) var lastTiming: String?
-    private(set) var transcriberName = "checking…"
+    private(set) var transcriberName = "–"
     private(set) var cleanerName = "off"
     private(set) var composerName = "off"
     private(set) var summaryName = "off"
@@ -241,8 +241,7 @@ final class DictationController {
             cleanupOllamaModel = Self.ollamaModel(of: pipeline.cleaner)
         } catch {
             transcriberName = "not ready"
-            // The same pipeline builds cleanup, so it waits on speech; say so rather than a bare dash.
-            cleanerName = config.cleanup.enabled ? "not ready (set up speech first)" : "off"
+            cleanerName = "not ready (speech isn't set up yet)"
             pipelineProblem = "\(error)"
         }
         do {

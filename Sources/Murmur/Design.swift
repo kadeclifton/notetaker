@@ -50,39 +50,6 @@ extension View {
     }
 }
 
-extension View {
-    /// Keys shown as a key cap: neutral, so it never looks like the buttons beside it; in the
-    /// accent color only while it waits for you to press new keys.
-    func keyChip(listening: Bool) -> some View {
-        padding(.horizontal, 10).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                .fill(listening ? Theme.accent.opacity(0.22) : Theme.fillCard))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                .strokeBorder(listening ? Theme.accent : Theme.stroke, lineWidth: listening ? 1 : 0.5))
-    }
-
-    /// A text box's frame, shared by the snippet phrase and text so the two match.
-    func fieldChrome() -> some View {
-        padding(.horizontal, 6).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillCard))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 0.5))
-    }
-}
-
-extension NSWindow {
-    /// Opening a window (or switching its page) must not put the caret in an empty search field:
-    /// AppKit hands it the first keyboard focus, and the focus ring reads as a state you chose.
-    /// Typed text and a search in progress keep their focus.
-    @MainActor
-    func releaseEmptySearchFocus() {
-        Task { @MainActor [weak self] in
-            guard let self, let editor = self.firstResponder as? NSTextView, editor.isFieldEditor,
-                  let field = editor.delegate as? NSSearchField, field.stringValue.isEmpty else { return }
-            self.makeFirstResponder(nil)
-        }
-    }
-}
-
 /// The blurred material behind a window, cut to a rounded rectangle. AppKit masks it itself, so
 /// the blur stays inside the corners even while the window resizes.
 struct VisualEffectBackground: NSViewRepresentable {

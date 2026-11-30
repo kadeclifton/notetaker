@@ -333,9 +333,8 @@ public struct BrandBars: View {
     public enum Fill {
         /// The icon's violet-to-sky sweep.
         case brand
-        /// Whatever the foreground style is (white on a colored tile, the label color in a menu).
-        case foreground
-        /// One fixed color. For Liquid Glass, where `.foreground` can resolve to nothing visible.
+        /// One color, such as white on a dark pill. (An explicit color, not the foreground style,
+        /// which Liquid Glass can render as nothing inside a Canvas.)
         case color(Color)
     }
 
@@ -391,8 +390,6 @@ public struct BrandBars: View {
         case .brand:
             canvas.fill(path, with: .linearGradient(Gradient(colors: [Theme.violet, Theme.sky]),
                                                     startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
-        case .foreground:
-            canvas.fill(path, with: .foreground)
         case let .color(color):
             canvas.fill(path, with: .color(color))
         }

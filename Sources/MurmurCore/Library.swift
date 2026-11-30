@@ -28,18 +28,12 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         self.fileURL = fileURL
     }
 
-    /// An email's subject; otherwise the first few words of the first real line, without Markdown marks.
+    /// The first few words of the first real line, without Markdown marks.
     public var title: String {
         let source = text.isEmpty ? transcript : text
-        let lines = source.split(whereSeparator: \.isNewline)
+        let line = source.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        let subject = lines.first.flatMap { first -> String? in
-            guard first.lowercased().hasPrefix("subject:") else { return nil }
-            let rest = first.dropFirst("subject:".count).trimmingCharacters(in: .whitespaces)
-            return rest.isEmpty ? nil : rest
-        }
-        let line = subject ?? lines.first { !$0.lowercased().hasPrefix("subject:") } ?? ""
+            .first { !$0.isEmpty && !$0.lowercased().hasPrefix("subject:") } ?? ""
         let plain = line.drop { "#-*>• ".contains($0) }.replacingOccurrences(of: "**", with: "")
         let words = plain.split(separator: " ")
         let title = words.prefix(8).joined(separator: " ")

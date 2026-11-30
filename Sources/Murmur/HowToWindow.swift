@@ -121,19 +121,16 @@ private struct HowToCard<Rows: View>: View {
 private struct HowToRow: View {
     let keys: String
     let text: String
-    @Environment(\.textScale) private var textScale
 
     var body: some View {
-        // A fixed key column, the same in every card, and the description across the rest.
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(keys)
                 .themeFont(.keyLarge)
-                .keyChip(listening: false)
-                .fixedSize()
-                .frame(width: 136 * textScale, alignment: .leading)
-            Text(text)
-                .themeFont(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.accent.opacity(0.14)))
+                .frame(minWidth: 128, alignment: .leading)
+            Text(text).themeFont(.callout).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)

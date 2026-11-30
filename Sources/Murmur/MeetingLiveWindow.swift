@@ -187,18 +187,11 @@ private struct MeetingHeader: View {
         HStack(spacing: 12) {
             state
             Spacer(minLength: 8)
-            // A bordered button at the size of the others, so it is not lost next to Stop; the
-            // accent fill says it is on.
-            Toggle(isOn: $model.pinned) {
-                Image(systemName: model.pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 16, height: 16)
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.bordered)
-            .tint(model.pinned ? Theme.accent : nil)
-            .help(model.pinned ? "Stop keeping this window on top" : "Keep this window on top, beside the call")
-            .accessibilityLabel("Keep on top")
+            Toggle(isOn: $model.pinned) { Label("Keep on Top", systemImage: model.pinned ? "pin.fill" : "pin").labelStyle(.iconOnly) }
+                .toggleStyle(.button)
+                .buttonStyle(.bordered)
+                .help(model.pinned ? "Stop keeping this window on top" : "Keep this window on top, beside the call")
+                .accessibilityLabel("Keep on top")
             if model.summary != nil { CopyButton(title: "Copy Summary", text: model.summary) }
             if model.fileURL != nil, !model.recording { Button("Open Notes") { model.openFile() } }
             if model.recording && model.status == nil {

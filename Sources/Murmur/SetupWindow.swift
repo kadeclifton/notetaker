@@ -269,9 +269,8 @@ struct SetupView: View {
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Self.withCode("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, qwen3:4b alone.")
+                    Text(Self.markdown("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, `qwen3:4b` alone."))
                         .captionStyle()
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -320,59 +319,63 @@ struct SetupView: View {
         .padding(.bottom, 4)
     }
 
-    /// The choice of model sits inside the step's card, and stays there once one is downloaded, to switch.
+    @ViewBuilder
+    /// The choice of model sits inside its step's card, so it reads as part of that step.
     private var modelStep: some View {
-        step(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
-             detail: model.modelInstalled
-                ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
-                : "Stays on this Mac. Nothing you say is uploaded.",
-             buttons: { EmptyView() },
-             more: { modelChoice })
-    }
+        stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
+                 detail: model.modelInstalled
+                    ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
+                    : "Stays on this Mac. Nothing you say is uploaded.",
+                 buttons: { EmptyView() }) {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                Picker("Speech model", selection: $choice) {
+                    ForEach(WhisperModelOption.catalog) { option in
+                        Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
+                             + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                .disabled(downloader.isDownloading)
 
-    private var modelChoice: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $choice) {
-                ForEach(WhisperModelOption.catalog) { option in
-                    Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                         + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                switch downloader.state {
+                case let .downloading(option, progress):
+                    HStack {
+                        ProgressView(value: progress)
+                        Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
+                        Button("Cancel") { actions.cancelDownload() }
+                    }
+                case let .failed(message):
+                    InlineMessage(kind: .error, text: message)
+                    Button("Try Again") { actions.download(choice) }
+                case .idle:
+                    Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
+                        actions.download(choice)
+                    }
+                    .disabled(model.modelInstalled && choice == model.currentModel)
                 }
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            .disabled(downloader.isDownloading)
-
-            switch downloader.state {
-            case let .downloading(option, progress):
-                HStack {
-                    ProgressView(value: progress)
-                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
-                    Button("Cancel") { actions.cancelDownload() }
-                }
-            case let .failed(message):
-                InlineMessage(kind: .error, text: message)
-                Button("Try Again") { actions.download(choice) }
-            case .idle:
-                Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
-                    actions.download(choice)
-                }
-                .disabled(model.modelInstalled && choice == model.currentModel)
-                .controlSize(.small)
-            }
+            .controlSize(.small)
+            .padding(.top, Theme.Space.xs)
         }
-        .padding(.top, Theme.Space.xs)
     }
 
     /// A step as a card: a green check once done, a ring until then, with the buttons that do it.
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
-        step(done: done, title: title, detail: detail, buttons: buttons, more: { EmptyView() })
+        stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
     }
 
-    /// The same, with `more` below the detail whether or not the step is done.
-    private func step<Buttons: View, More: View>(done: Bool, title: String, detail: String,
-                                                 @ViewBuilder buttons: () -> Buttons,
-                                                 @ViewBuilder more: () -> More) -> some View {
+    /// Text with `code` set in the monospaced font, for commands.
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    /// A step as a card; `extra` shows inside it whether or not the step is done.
+    private func stepCard<Buttons: View, Extra: View>(done: Bool, title: String, detail: String,
+                                                      @ViewBuilder buttons: () -> Buttons,
+                                                      @ViewBuilder extra: () -> Extra) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
@@ -381,11 +384,11 @@ struct SetupView: View {
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).themeFont(.headline)
-                Self.withCode(detail).captionStyle().fixedSize(horizontal: false, vertical: true)
+                Text(Self.markdown(detail)).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
-                more()
+                extra()
             }
             Spacer(minLength: 0)
         }
@@ -393,18 +396,6 @@ struct SetupView: View {
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
         .animation(.easeOut(duration: 0.2), value: done)
-    }
-
-    /// Text with the commands in `backticks` set in monospace, so they read as something to type
-    /// rather than as words with stray double spaces.
-    static func withCode(_ text: String) -> Text {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        guard var styled = try? AttributedString(markdown: text, options: options) else { return Text(text) }
-        // SwiftUI sets code runs in monospace at the surrounding size; full-strength color sets
-        // them off from the gray caption around them.
-        let code = styled.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
-        for range in code { styled[range].foregroundColor = .primary }
-        return Text(styled)
     }
 }
 /// Homebrew, which provides whisper.cpp.

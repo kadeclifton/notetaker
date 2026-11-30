@@ -259,6 +259,11 @@ struct CallOfferView: View {
                             .foregroundStyle(Theme.secondaryText)
                             .padding(.top, 2)
                     }
+                    Button(content.never, action: neverAction)
+                        .buttonStyle(.link)
+                        .themeFont(.caption)
+                        .tint(Theme.accentText)
+                        .padding(.top, Theme.Space.xxs)
                 }
                 Spacer(minLength: 0)
                 Button(action: later) {
@@ -270,19 +275,15 @@ struct CallOfferView: View {
                 .help("Close")
                 .accessibilityLabel("Close")
             }
-            // One row when everything fits; otherwise the two answers keep their full labels and
-            // "Don't Ask Again" moves to a line of its own.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Theme.Space.s) {
-                    neverButton
-                    Spacer(minLength: Theme.Space.s)
-                    answers
-                }
-                VStack(alignment: .trailing, spacing: Theme.Space.s) {
-                    answers
-                    neverButton
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            // The two real choices get the whole row, at their full width.
+            HStack(spacing: Theme.Space.s) {
+                Spacer(minLength: 0)
+                Button(content.secondary, action: later)
+                    .fixedSize()
+                Button(content.primary, action: accept)
+                    .buttonStyle(.borderedProminent)
+                    .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
+                    .fixedSize()
             }
             .padding(.leading, 36 + Theme.Space.m)
         }
@@ -292,27 +293,6 @@ struct CallOfferView: View {
         .onHover(perform: hovering)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(content.title)
-    }
-
-    private var neverButton: some View {
-        Button(content.never, action: neverAction)
-            .buttonStyle(.borderless)
-            .themeFont(.caption)
-            .foregroundStyle(Theme.secondaryText)
-            .fixedSize()
-    }
-
-    private var answers: some View {
-        HStack(spacing: Theme.Space.s) {
-            Button(content.secondary, action: later)
-                .controlSize(.regular)
-                .fixedSize()
-            Button(content.primary, action: accept)
-                .buttonStyle(.borderedProminent)
-                .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
-                .controlSize(.regular)
-                .fixedSize()
-        }
     }
 }
 
@@ -337,7 +317,7 @@ private struct CallOfferIcon: View {
                 Circle()
                     .fill(Theme.gradient)
                     .frame(width: 18, height: 18)
-                    .overlay { BrandBars(height: 7, fill: .foreground).foregroundStyle(.white) }
+                    .overlay { BrandBars(height: 7, fill: .color(.white)) }
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
                     .offset(x: 4, y: 4)
             }
