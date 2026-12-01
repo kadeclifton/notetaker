@@ -269,8 +269,9 @@ struct SetupView: View {
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text(Self.markdown("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, `qwen3:4b` alone."))
+                    Text(Self.markdown(Self.ollamaAdvice(compose: LocalLLM.suggestedComposeModel())))
                         .captionStyle()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -319,7 +320,6 @@ struct SetupView: View {
         .padding(.bottom, 4)
     }
 
-    @ViewBuilder
     /// The choice of model sits inside its step's card, so it reads as part of that step.
     private var modelStep: some View {
         stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
@@ -328,15 +328,18 @@ struct SetupView: View {
                     : "Stays on this Mac. Nothing you say is uploaded.",
                  buttons: { EmptyView() }) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Picker("Speech model", selection: $choice) {
+                // Drawn here rather than as a radio-group Picker, whose unselected circles are
+                // solid gray on macOS 26 and read as disabled: each choice a row, the same on
+                // every version, with its size lined up on the right.
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(WhisperModelOption.catalog) { option in
-                        Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                             + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                        ModelOptionRow(option: option, selected: option == choice,
+                                       recommended: option == WhisperModelOption.recommended()) { choice = option }
                     }
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
                 .disabled(downloader.isDownloading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Speech model")
 
                 switch downloader.state {
                 case let .downloading(option, progress):
@@ -366,10 +369,29 @@ struct SetupView: View {
         stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
     }
 
-    /// Text with `code` set in the monospaced font, for commands.
+    /// Text with `code` set in the monospaced font, for commands. A command never wraps across two
+    /// lines: inside the backticks the spaces don't break (U+00A0), and neither do the hyphens
+    /// (a U+2060 word joiner after each). These are only for display; Copy Command copies the real one.
     static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        let unbroken = text.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+            .map { piece -> String in
+                guard !piece.offset.isMultiple(of: 2) else { return String(piece.element) }
+                return piece.element
+                    .replacingOccurrences(of: " ", with: "\u{00A0}")
+                    .replacingOccurrences(of: "-", with: "-\u{2060}")
+            }
+            .joined(separator: "`")
+        return (try? AttributedString(markdown: unbroken, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+    }
+
+    /// How to get a local model for cleanup and compose. One command when this Mac's compose
+    /// model is the cleanup model too (8 GB), rather than the same command twice.
+    static func ollamaAdvice(compose: String, cleanup: String = "qwen3:4b") -> String {
+        let install = "Install Ollama (`brew install ollama`, then `ollama serve`)"
+        return compose == cleanup
+            ? "\(install), then run `ollama pull \(cleanup)`. That one model does both."
+            : "\(install), then run `ollama pull \(cleanup)` for cleanup and `ollama pull \(compose)` for compose."
     }
 
     /// A step as a card; `extra` shows inside it whether or not the step is done.
@@ -398,6 +420,54 @@ struct SetupView: View {
         .animation(.easeOut(duration: 0.2), value: done)
     }
 }
+
+/// One speech model to choose in Setup: a ring that fills when chosen, its name, what it is good
+/// for and its download size.
+private struct ModelOptionRow: View {
+    let option: WhisperModelOption
+    let selected: Bool
+    let recommended: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .themeFont(.body)
+                    .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s - 2) {
+                        Text(option.title).themeFont(.headline)
+                        if recommended {
+                            Text("Recommended for this Mac")
+                                .themeFont(.captionStrong)
+                                .foregroundStyle(Theme.accentText)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Theme.accent.opacity(0.12)))
+                                .fixedSize()
+                        }
+                    }
+                    Text(option.detail).captionStyle().fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Theme.Space.s)
+                Text("\(option.megabytes) MB").captionStyle().monospacedDigit().fixedSize()
+            }
+            .padding(.horizontal, Theme.Space.s)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                .fill(selected ? Theme.accent.opacity(0.1) : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                .strokeBorder(selected ? Theme.accent.opacity(0.4) : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(RowButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint("Chooses this model to download")
+    }
+}
+
 /// Homebrew, which provides whisper.cpp.
 enum Homebrew {
     /// Apple Silicon installs to /opt/homebrew; older setups used /usr/local.

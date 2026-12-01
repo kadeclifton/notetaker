@@ -40,6 +40,9 @@ private struct HowToView: View {
     let content: HowToContent
     let close: () -> Void
     @Environment(\.textScale) private var textScale
+    /// The widest key on the page, measured; every card's key column is this wide, so all the
+    /// descriptions start on one line down the page.
+    @State private var keyColumn: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -52,9 +55,9 @@ private struct HowToView: View {
                 }
             }
 
-            HowToCard(title: "Hold, talk, let go", rows: holdRows)
-            HowToCard(title: "While you talk", rows: talkRows)
-            HowToCard(title: "Anywhere", rows: anywhereRows)
+            HowToCard(title: "Hold, talk, let go", rows: holdRows, keyColumn: keyColumn)
+            HowToCard(title: "While you talk", rows: talkRows, keyColumn: keyColumn)
+            HowToCard(title: "Anywhere", rows: anywhereRows, keyColumn: keyColumn)
 
             HStack {
                 Text("Open this again from Settings → About.").captionStyle()
@@ -68,6 +71,11 @@ private struct HowToView: View {
         .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
+        .onPreferenceChange(KeyWidth.self) { width in
+            // Whole points, so a sub-point change can't start another layout pass.
+            let rounded = width.rounded(.up)
+            if rounded > 0, rounded != keyColumn { keyColumn = rounded }
+        }
     }
 
     private var holdRows: [HowToItem] {
@@ -113,29 +121,42 @@ private struct HowToItem {
     let text: String
 }
 
-/// A group of keys and what they do, on a grid: the key column is as wide as its widest key, and
-/// the descriptions take the rest of the card.
+/// The widest key cap on the page.
+private struct KeyWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A group of keys and what they do: the keys in a column as wide as the widest key on the whole
+/// page, and the descriptions across the rest of the card.
 private struct HowToCard: View {
     let title: String
     let rows: [HowToItem]
+    let keyColumn: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             GroupLabel(title)
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Theme.Space.m, verticalSpacing: 9) {
-                ForEach(rows, id: \.keys) { row in
-                    GridRow {
-                        Text(row.keys)
-                            .themeFont(.keyLarge)
-                            .padding(.horizontal, Theme.Space.s)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
-                        Text(row.text)
-                            .themeFont(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            ForEach(rows, id: \.keys) { row in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                    Text(row.keys)
+                        .themeFont(.keyLarge)
+                        .padding(.horizontal, Theme.Space.s)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
+                        .fixedSize()
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: KeyWidth.self, value: proxy.size.width)
+                        })
+                        .frame(width: keyColumn, alignment: .leading)
+                    // Takes all the width left, and as many lines as it needs.
+                    Text(row.text)
+                        .themeFont(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
                 }
+                .accessibilityElement(children: .combine)
             }
         }
         .padding(Theme.Space.l - 2)

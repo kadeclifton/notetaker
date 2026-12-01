@@ -41,6 +41,31 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         return words.count > 8 ? title + "…" : title
     }
 
+    /// An email's subject line split from the rest. "Subject: Launch moves to the 14th\n\nHi Sam,…"
+    /// gives ("Launch moves to the 14th", "Hi Sam,…"). The subject is nil when the text doesn't
+    /// start with a subject line, and empty when the line is there with nothing after it.
+    public static func splitSubject(_ text: String) -> (subject: String?, body: String) {
+        let start = text.drop(while: \.isWhitespace)
+        let marker = "subject:"
+        guard start.lowercased().hasPrefix(marker) else { return (nil, text) }
+        let lineEnd = start.firstIndex(where: \.isNewline) ?? start.endIndex
+        let subject = start[start.index(start.startIndex, offsetBy: marker.count)..<lineEnd]
+            .trimmingCharacters(in: .whitespaces)
+        // The blank lines between the subject and the greeting belong to neither.
+        let body = start[lineEnd...].drop(while: \.isNewline)
+        return (subject, String(body))
+    }
+
+    /// The text back from `splitSubject`'s parts, with one blank line between them. A nil subject
+    /// gives the body alone; line breaks in the subject become spaces.
+    public static func joinSubject(_ subject: String?, _ body: String) -> String {
+        guard let subject else { return body }
+        let oneLine = subject.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        let line = oneLine.isEmpty ? "Subject:" : "Subject: " + oneLine
+        return body.isEmpty ? line : line + "\n\n" + body
+    }
+
     static let transcriptMarker = "<!-- murmur:what-i-said -->"
     static let transcriptHeading = "## What I said"
 

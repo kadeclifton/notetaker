@@ -251,6 +251,28 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(bullets.title, "so um tell sam the launch moves to…", "unwritten: from what was said")
     }
 
+    func testSubjectSplitsFromTheBody() {
+        let email = "Subject: Launch moves to the 14th\n\nHi Sam,\n\nThe beta needs one more week."
+        let split = LibraryEntry.splitSubject(email)
+        XCTAssertEqual(split.subject, "Launch moves to the 14th")
+        XCTAssertEqual(split.body, "Hi Sam,\n\nThe beta needs one more week.")
+        XCTAssertEqual(LibraryEntry.joinSubject(split.subject, split.body), email, "round trip")
+
+        XCTAssertEqual(LibraryEntry.splitSubject("subject:Launch\nHi").subject, "Launch", "any case, no space")
+        XCTAssertEqual(LibraryEntry.splitSubject("\n  Subject: Launch\n\n\nHi").body, "Hi", "blank lines around it")
+        XCTAssertEqual(LibraryEntry.splitSubject("Subject:\n\nHi").subject, "", "there, but empty")
+        XCTAssertEqual(LibraryEntry.splitSubject("Subject: Launch").body, "", "a subject alone")
+
+        let plain = "Hi Sam,\n\nSubject: not the first line"
+        XCTAssertNil(LibraryEntry.splitSubject(plain).subject)
+        XCTAssertEqual(LibraryEntry.splitSubject(plain).body, plain)
+
+        XCTAssertEqual(LibraryEntry.joinSubject(nil, "Hi"), "Hi")
+        XCTAssertEqual(LibraryEntry.joinSubject("", "Hi"), "Subject:\n\nHi")
+        XCTAssertEqual(LibraryEntry.joinSubject("Launch", ""), "Subject: Launch")
+        XCTAssertEqual(LibraryEntry.joinSubject("Launch\nmoves", "Hi"), "Subject: Launch moves\n\nHi", "one line")
+    }
+
     func testNotALibraryFile() {
         XCTAssertNil(LibraryEntry.parse("# Just notes"))
         XCTAssertNil(LibraryEntry.parse("---\ntitle: x\n---\nbody"))

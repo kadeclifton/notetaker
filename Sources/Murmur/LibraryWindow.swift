@@ -317,12 +317,11 @@ struct LibraryView: View {
         subject(entry.text) ?? entry.title
     }
 
-    /// "Launch moves to the 14th" from a first line "Subject: Launch moves to the 14th".
+    /// "Launch moves to the 14th" from a first line "Subject: Launch moves to the 14th"; nil
+    /// without one, or when it is empty.
     static func subject(_ text: String) -> String? {
-        guard let first = text.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces),
-              first.lowercased().hasPrefix("subject:") else { return nil }
-        let subject = first.dropFirst("subject:".count).trimmingCharacters(in: .whitespaces)
-        return subject.isEmpty ? nil : subject
+        guard let subject = LibraryEntry.splitSubject(text).subject, !subject.isEmpty else { return nil }
+        return subject
     }
 
     /// "Nov 30, 10:47 PM", with the year only when it isn't this year.
@@ -379,14 +378,13 @@ private struct ComposeRow: View {
     /// Markdown marks: list items joined with " · ", other lines with a space. Empty when the
     /// title already says it all.
     static func preview(_ entry: LibraryEntry) -> String {
-        let source = entry.text.isEmpty ? entry.transcript : entry.text
+        // An email's subject line is never part of the preview: it is the title, or empty.
+        let source = entry.text.isEmpty ? entry.transcript : LibraryEntry.splitSubject(entry.text).body
         var lines = source.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let isList = lines.contains { $0.hasPrefix("- ") || $0.hasPrefix("* ") || $0.hasPrefix("• ") }
-        if LibraryView.subject(entry.text) != nil {
-            lines.removeFirst()
-        } else if !lines.isEmpty, !entry.title.hasSuffix("…") {
+        if LibraryView.subject(entry.text) == nil, !lines.isEmpty, !entry.title.hasSuffix("…") {
             // The title is all of the first line; don't say it twice.
             lines.removeFirst()
         }
@@ -429,9 +427,14 @@ private struct ActionButton: View {
     }
 }
 
+/// One piece: its title and details, the writing to read and edit, and what was said. An email's
+/// subject is its title, edited in place there, so the body below starts at the greeting rather
+/// than repeating it; the two are saved back together as one text.
 private struct LibraryDetail: View {
     let entry: LibraryEntry
     @ObservedObject var model: LibraryModel
+    /// Nil unless the writing starts with a subject line.
+    @State private var subject: String?
     @State private var draft: String
     @State private var showTranscript = false
     @State private var confirmDelete = false
@@ -439,13 +442,24 @@ private struct LibraryDetail: View {
     init(entry: LibraryEntry, model: LibraryModel) {
         self.entry = entry
         self.model = model
-        _draft = State(initialValue: entry.text)
+        let split = LibraryEntry.splitSubject(entry.text)
+        _subject = State(initialValue: split.subject)
+        _draft = State(initialValue: split.body)
+    }
+
+    /// The whole piece as saved: the subject line, if any, then the body.
+    private var fullText: String { LibraryEntry.joinSubject(subject, draft) }
+
+    /// What Copy and Share give: the writing, or what was said if nothing was written.
+    private var shareText: String {
+        let text = fullText
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? entry.transcript : text
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if entry.text.isEmpty && draft.isEmpty {
+            if entry.text.isEmpty && fullText.isEmpty {
                 Text("This one was never written (no model, or the panel was closed first). What you said is below; type here to keep your own version.")
                     .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                     .padding(.horizontal, 24).padding(.bottom, 8)
@@ -455,7 +469,7 @@ private struct LibraryDetail: View {
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 19)
-                .onChange(of: draft) { _, text in model.edit(entry.id, text: text) }
+                .onChange(of: draft) { _, _ in model.edit(entry.id, text: fullText) }
             Divider()
             DisclosureGroup("What I said", isExpanded: $showTranscript) {
                 ScrollView {
@@ -477,7 +491,7 @@ private struct LibraryDetail: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(LibraryView.title(entry)).themeFont(.title).lineLimit(2)
+                title
                 HStack(spacing: 10) {
                     StyleChip(style: entry.style)
                     if let app = entry.app { Label(app, systemImage: "macwindow").lineLimit(1).fixedSize() }
@@ -489,8 +503,8 @@ private struct LibraryDetail: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {
-                CopyButton(title: "Copy", text: draft.isEmpty ? entry.transcript : draft, iconOnly: true)
-                ShareLink(item: draft.isEmpty ? entry.transcript : draft) { Image(systemName: "square.and.arrow.up") }
+                CopyButton(title: "Copy", text: shareText, iconOnly: true)
+                ShareLink(item: shareText) { Image(systemName: "square.and.arrow.up") }
                     .buttonStyle(.borderless).help("Share").foregroundStyle(Theme.secondaryText)
                 ActionButton(title: "Show in Finder", systemImage: "folder") { model.reveal(entry) }
                 ActionButton(title: "Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -500,6 +514,24 @@ private struct LibraryDetail: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 12)
+    }
+
+    /// An email's subject, editable where the title is; otherwise the piece's title.
+    @ViewBuilder
+    private var title: some View {
+        if subject != nil {
+            // Wraps like the title it replaces; a line break typed into it is saved as a space.
+            TextField("Subject", text: Binding(get: { subject ?? "" }, set: { subject = $0 }), axis: .vertical)
+                .lineLimit(1...2)
+                .textFieldStyle(.plain)
+                .themeFont(.title)
+                .focusEffectDisabled()
+                .onChange(of: subject) { _, _ in model.edit(entry.id, text: fullText) }
+                .help("The email's subject")
+                .accessibilityLabel("Subject")
+        } else {
+            Text(LibraryView.title(entry)).themeFont(.title).lineLimit(2)
+        }
     }
 }
 
