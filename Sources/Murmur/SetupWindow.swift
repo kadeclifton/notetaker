@@ -266,13 +266,19 @@ struct SetupView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
                 Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
+                    .fixedSize(horizontal: false, vertical: true)
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text(Self.markdown(Self.ollamaAdvice(compose: LocalLLM.suggestedComposeModel())))
+                    Text(Self.markdown(Self.ollamaHelp(composeModel: LocalLLM.suggestedComposeModel())))
                         .captionStyle()
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                // Choosing the model (or an API key instead) is done in the settings file.
+                Button("Open Settings File") { actions.openSettingsFile() }
+                    .buttonStyle(.link)
+                    .themeFont(.caption)
+                    .padding(.top, 2)
             }
 
             Spacer(minLength: 0)
@@ -284,13 +290,12 @@ struct SetupView: View {
                         model.launchAtLogin = enabled
                     }))
             }
-            HStack {
-                if model.ready {
+            if model.ready {
+                HStack {
                     Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.readyText)
                     Button("How to Use…") { actions.showHowTo() }
+                    Spacer()
                 }
-                Spacer()
-                Button("Open Settings File") { actions.openSettingsFile() }
             }
         }
         .padding(Theme.Space.xxl)
@@ -320,6 +325,7 @@ struct SetupView: View {
         .padding(.bottom, 4)
     }
 
+    @ViewBuilder
     /// The choice of model sits inside its step's card, so it reads as part of that step.
     private var modelStep: some View {
         stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
@@ -328,18 +334,18 @@ struct SetupView: View {
                     : "Stays on this Mac. Nothing you say is uploaded.",
                  buttons: { EmptyView() }) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                // Drawn here rather than as a radio-group Picker, whose unselected circles are
-                // solid gray on macOS 26 and read as disabled: each choice a row, the same on
-                // every version, with its size lined up on the right.
+                // Drawn here, not with .pickerStyle(.radioGroup): on macOS 26 that style drew the
+                // unselected options as solid gray discs, which read as disabled. Each choice is a
+                // row, the same on every version, with its size lined up on the right.
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(WhisperModelOption.catalog) { option in
                         ModelOptionRow(option: option, selected: option == choice,
                                        recommended: option == WhisperModelOption.recommended()) { choice = option }
                     }
                 }
-                .disabled(downloader.isDownloading)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Speech model")
+                .disabled(downloader.isDownloading)
 
                 switch downloader.state {
                 case let .downloading(option, progress):
@@ -369,29 +375,26 @@ struct SetupView: View {
         stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
     }
 
-    /// Text with `code` set in the monospaced font, for commands. A command never wraps across two
-    /// lines: inside the backticks the spaces don't break (U+00A0), and neither do the hyphens
-    /// (a U+2060 word joiner after each). These are only for display; Copy Command copies the real one.
-    static func markdown(_ text: String) -> AttributedString {
-        let unbroken = text.split(separator: "`", omittingEmptySubsequences: false).enumerated()
-            .map { piece -> String in
-                guard !piece.offset.isMultiple(of: 2) else { return String(piece.element) }
-                return piece.element
-                    .replacingOccurrences(of: " ", with: "\u{00A0}")
-                    .replacingOccurrences(of: "-", with: "-\u{2060}")
-            }
-            .joined(separator: "`")
-        return (try? AttributedString(markdown: unbroken, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+    /// How to get a local model. One command when the same model does cleanup and Compose (an
+    /// 8 GB Mac), else one for each.
+    static func ollamaHelp(composeModel: String) -> String {
+        let install = "Install Ollama (`brew install ollama`, then `ollama serve`), then run "
+        return composeModel == "qwen3:4b"
+            ? install + "`ollama pull qwen3:4b`. It does both cleanup and Compose."
+            : install + "`ollama pull qwen3:4b` for cleanup and `ollama pull \(composeModel)` for Compose."
     }
 
-    /// How to get a local model for cleanup and compose. One command when this Mac's compose
-    /// model is the cleanup model too (8 GB), rather than the same command twice.
-    static func ollamaAdvice(compose: String, cleanup: String = "qwen3:4b") -> String {
-        let install = "Install Ollama (`brew install ollama`, then `ollama serve`)"
-        return compose == cleanup
-            ? "\(install), then run `ollama pull \(cleanup)`. That one model does both."
-            : "\(install), then run `ollama pull \(cleanup)` for cleanup and `ollama pull \(compose)` for compose."
+    /// Text with `code` set in the monospaced font, for commands. A command never breaks across
+    /// lines: its spaces are no-break spaces and its hyphens are followed by a word joiner.
+    static func markdown(_ text: String) -> AttributedString {
+        var parts = text.components(separatedBy: "`")
+        for i in stride(from: 1, to: parts.count, by: 2) {
+            parts[i] = parts[i].replacingOccurrences(of: " ", with: "\u{00A0}")
+                .replacingOccurrences(of: "-", with: "-\u{2060}")
+        }
+        let joined = parts.joined(separator: "`")
+        return (try? AttributedString(markdown: joined, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(joined)
     }
 
     /// A step as a card; `extra` shows inside it whether or not the step is done.
@@ -419,6 +422,23 @@ struct SetupView: View {
             .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
         .animation(.easeOut(duration: 0.2), value: done)
     }
+}
+
+/// Homebrew, which provides whisper.cpp.
+enum Homebrew {
+    /// Apple Silicon installs to /opt/homebrew; older setups used /usr/local.
+    static var isInstalled: Bool {
+        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].contains { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static let whisperCommand = "brew install whisper-cpp"
+
+    /// Homebrew's official installer, then `brew` on the PATH for this and future Terminal windows,
+    /// then whisper.cpp. Each step runs only if the one before it worked.
+    static let everythingCommand =
+        #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && "#
+        + #"(grep -q 'brew shellenv' ~/.zprofile 2>/dev/null || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile) && "#
+        + #"eval "$(/opt/homebrew/bin/brew shellenv)" && brew install whisper-cpp"#
 }
 
 /// One speech model to choose in Setup: a ring that fills when chosen, its name, what it is good
@@ -466,22 +486,5 @@ private struct ModelOptionRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint("Chooses this model to download")
     }
-}
-
-/// Homebrew, which provides whisper.cpp.
-enum Homebrew {
-    /// Apple Silicon installs to /opt/homebrew; older setups used /usr/local.
-    static var isInstalled: Bool {
-        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].contains { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    static let whisperCommand = "brew install whisper-cpp"
-
-    /// Homebrew's official installer, then `brew` on the PATH for this and future Terminal windows,
-    /// then whisper.cpp. Each step runs only if the one before it worked.
-    static let everythingCommand =
-        #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && "#
-        + #"(grep -q 'brew shellenv' ~/.zprofile 2>/dev/null || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile) && "#
-        + #"eval "$(/opt/homebrew/bin/brew shellenv)" && brew install whisper-cpp"#
 }
 #endif
