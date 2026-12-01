@@ -414,10 +414,10 @@ private struct GeneralTab: View {
                             .background(RoundedRectangle(cornerRadius: 6)
                                 .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
                         if model.recordingHotkey {
-                            Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
+                            SizedButton("Cancel") { model.cancelHotkeyRecording() }
                         } else {
-                            Button("Change…") { model.startHotkeyRecording() }.themeFont(.body)
-                            if c.hotkeySetting != "fn" { Button("Use fn") { c.setHotkey("fn") }.themeFont(.body) }
+                            SizedButton("Change…") { model.startHotkeyRecording() }
+                            if c.hotkeySetting != "fn" { SizedButton("Use fn") { c.setHotkey("fn") } }
                         }
                     }
                 }
@@ -711,10 +711,10 @@ private struct ShortcutField: View {
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
-                    Button("Cancel") { model.cancelHotkeyRecording() }.themeFont(.body)
+                    SizedButton("Cancel") { model.cancelHotkeyRecording() }
                 } else {
-                    Button("Change…") { model.startRecording(target) }.themeFont(.body)
-                    if name != nil { Button("Turn Off") { model.clearShortcut(target) }.themeFont(.body) }
+                    SizedButton("Change…") { model.startRecording(target) }
+                    if name != nil { SizedButton("Turn Off") { model.clearShortcut(target) } }
                 }
             }
         }
@@ -1024,6 +1024,22 @@ private struct AboutTab: View {
         } message: {
             Text("Murmur moves to the Trash with its settings, API keys, speech models and permissions. Your Library and meeting notes in Documents stay.")
         }
+    }
+}
+/// A button whose label follows the Text Size setting. The font goes on the label's Text: on
+/// macOS 26 a grouped Form's button style sets a font of its own around the label, which wins over
+/// a font set on the Button, so `.themeFont` on the Button left "Change…" at the default size.
+private struct SizedButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Text(title).themeFont(.body) }
     }
 }
 #endif

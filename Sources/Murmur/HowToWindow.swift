@@ -52,9 +52,9 @@ private struct HowToView: View {
                 }
             }
 
-            HowToCard(title: "Hold, talk, let go", rows: holdRows)
-            HowToCard(title: "While you talk", rows: talkRows)
-            HowToCard(title: "Anywhere", rows: anywhereRows)
+            HowToCard(title: "Hold, talk, let go", rows: holdRows, allKeys: allKeys)
+            HowToCard(title: "While you talk", rows: talkRows, allKeys: allKeys)
+            HowToCard(title: "Anywhere", rows: anywhereRows, allKeys: allKeys)
 
             HStack {
                 Text("Open this again from Settings → About.").captionStyle()
@@ -68,6 +68,13 @@ private struct HowToView: View {
         .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
+    }
+
+    /// Every key on the page: the key column of each card is as wide as the widest of them, so
+    /// the descriptions of all three cards start at the same place.
+    private var allKeys: [String] {
+        var seen = Set<String>()
+        return (holdRows + talkRows + anywhereRows).map(\.keys).filter { seen.insert($0).inserted }
     }
 
     private var holdRows: [HowToItem] {
@@ -113,34 +120,50 @@ private struct HowToItem {
     let text: String
 }
 
-/// A group of keys and what they do, on a grid: the key column is as wide as its widest key, and
-/// the descriptions take the rest of the card.
+/// A group of keys and what they do. The key column is as wide as the widest key on the whole
+/// page (the hidden copies of every key set its width), and the descriptions take the rest of the
+/// card. Rows are HStacks, not a Grid: a Grid measured the wrapping text at its ideal width and
+/// wrapped it with room to spare.
 private struct HowToCard: View {
     let title: String
     let rows: [HowToItem]
+    let allKeys: [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             GroupLabel(title)
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Theme.Space.m, verticalSpacing: 9) {
-                ForEach(rows, id: \.keys) { row in
-                    GridRow {
-                        Text(row.keys)
-                            .themeFont(.keyLarge)
-                            .padding(.horizontal, Theme.Space.s)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
-                        Text(row.text)
-                            .themeFont(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(rows, id: \.keys) { row in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                    ZStack(alignment: .leading) {
+                        ForEach(allKeys, id: \.self) { KeyCap(keys: $0).hidden() }
+                        KeyCap(keys: row.keys)
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.keys)
+                    Text(row.text)
+                        .themeFont(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(Theme.Space.l - 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardBackground()
+    }
+}
+
+private struct KeyCap: View {
+    let keys: String
+
+    var body: some View {
+        Text(keys)
+            .themeFont(.keyLarge)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, Theme.Space.s)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
     }
 }
 #endif

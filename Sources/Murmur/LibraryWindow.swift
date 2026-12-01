@@ -439,7 +439,22 @@ private struct LibraryDetail: View {
     init(entry: LibraryEntry, model: LibraryModel) {
         self.entry = entry
         self.model = model
-        _draft = State(initialValue: entry.text)
+        _draft = State(initialValue: Self.editableText(of: entry.text))
+    }
+
+    /// An email's "Subject: …" line is already the title, so the editor shows only what follows it.
+    /// Saving puts the line back, so the file keeps its subject.
+    static func editableText(of text: String) -> String {
+        guard LibraryView.subject(text) != nil else { return text }
+        let rest = text.drop { !$0.isNewline }
+        return String(rest.drop { $0.isNewline })
+    }
+
+    /// The whole piece as it is saved, copied and shared: the subject line, then the edited body.
+    private var fullText: String {
+        guard LibraryView.subject(entry.text) != nil,
+              let line = entry.text.split(whereSeparator: \.isNewline).first else { return draft }
+        return draft.isEmpty ? String(line) : "\(line)\n\n\(draft)"
     }
 
     var body: some View {
@@ -455,7 +470,7 @@ private struct LibraryDetail: View {
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 19)
-                .onChange(of: draft) { _, text in model.edit(entry.id, text: text) }
+                .onChange(of: draft) { _, _ in model.edit(entry.id, text: fullText) }
             Divider()
             DisclosureGroup("What I said", isExpanded: $showTranscript) {
                 ScrollView {
@@ -489,8 +504,8 @@ private struct LibraryDetail: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 14) {
-                CopyButton(title: "Copy", text: draft.isEmpty ? entry.transcript : draft, iconOnly: true)
-                ShareLink(item: draft.isEmpty ? entry.transcript : draft) { Image(systemName: "square.and.arrow.up") }
+                CopyButton(title: "Copy", text: fullText.isEmpty ? entry.transcript : fullText, iconOnly: true)
+                ShareLink(item: fullText.isEmpty ? entry.transcript : fullText) { Image(systemName: "square.and.arrow.up") }
                     .buttonStyle(.borderless).help("Share").foregroundStyle(Theme.secondaryText)
                 ActionButton(title: "Show in Finder", systemImage: "folder") { model.reveal(entry) }
                 ActionButton(title: "Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }

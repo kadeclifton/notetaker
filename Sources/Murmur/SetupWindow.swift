@@ -328,14 +328,17 @@ struct SetupView: View {
                     : "Stays on this Mac. Nothing you say is uploaded.",
                  buttons: { EmptyView() }) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Picker("Speech model", selection: $choice) {
+                // Drawn here, not with .pickerStyle(.radioGroup): on macOS 26 that style drew the
+                // unselected options as solid gray discs, which read as disabled.
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(WhisperModelOption.catalog) { option in
-                        Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                             + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+                        RadioRow(title: "\(option.title): \(option.detail) · \(option.megabytes) MB"
+                                    + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : ""),
+                                 selected: choice == option) { choice = option }
                     }
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Speech model")
                 .disabled(downloader.isDownloading)
 
                 switch downloader.state {
@@ -413,5 +416,28 @@ enum Homebrew {
         #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && "#
         + #"(grep -q 'brew shellenv' ~/.zprofile 2>/dev/null || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile) && "#
         + #"eval "$(/opt/homebrew/bin/brew shellenv)" && brew install whisper-cpp"#
+}
+/// One option of a radio group: a hollow circle, filled with the accent color when chosen.
+private struct RadioRow: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+                    .opacity(isEnabled ? 1 : 0.5)
+                Text(title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
 }
 #endif
