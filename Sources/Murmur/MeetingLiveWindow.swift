@@ -131,7 +131,7 @@ private struct MeetingLiveView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
                     ForEach(Array(model.turns.enumerated()), id: \.offset) { index, turn in
                         TranscriptBubble(speaker: turn.speaker.rawValue, time: MeetingTranscript.clock(turn.start), text: turn.text)
                             .id(index)
@@ -164,6 +164,7 @@ private struct MeetingLiveView: View {
         }
         .frame(minWidth: 380, minHeight: 300)
         .tint(Theme.accent)
+        .followsTextSize()
     }
 
     private var emptyState: some View {
@@ -186,9 +187,9 @@ private struct MeetingHeader: View {
         HStack(spacing: 12) {
             state
             Spacer(minLength: 8)
-            Toggle(isOn: $model.pinned) { Image(systemName: model.pinned ? "pin.fill" : "pin") }
+            Toggle(isOn: $model.pinned) { Label("Keep on Top", systemImage: model.pinned ? "pin.fill" : "pin").labelStyle(.iconOnly) }
                 .toggleStyle(.button)
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
                 .help(model.pinned ? "Stop keeping this window on top" : "Keep this window on top, beside the call")
                 .accessibilityLabel("Keep on top")
             if model.summary != nil { CopyButton(title: "Copy Summary", text: model.summary) }
@@ -196,7 +197,7 @@ private struct MeetingHeader: View {
             if model.recording && model.status == nil {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.recording)
+                    .tint(Theme.destructive)
                     .help("Stop and write the summary")
             }
         }
@@ -210,26 +211,26 @@ private struct MeetingHeader: View {
         if let status = model.status {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(status).font(.headline)
+                Text(status).themeFont(.headline)
             }
         } else if model.recording, let started = model.started {
             HStack(spacing: 10) {
                 RecordingLight()
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Recording").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.recording)
+                    Text("Recording").themeFont(.captionStrong).foregroundStyle(Theme.recordingText)
                     Text(started, style: .timer)
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .themeFont(.display)
                         .monospacedDigit()
                 }
                 if model.pending > 0 {
-                    Text("Transcribing…").font(.caption).foregroundStyle(.secondary)
+                    Text("Transcribing…").captionStyle()
                 }
             }
             .accessibilityElement(children: .combine)
         } else {
             Label("Meeting ended", systemImage: "checkmark.circle.fill")
-                .font(.headline)
-                .foregroundStyle(.secondary)
+                .themeFont(.headline)
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 }
@@ -258,8 +259,8 @@ private struct WarningStrip: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.callout)
-            .foregroundStyle(Theme.attention)
+            .themeFont(.callout)
+            .foregroundStyle(Theme.attentionText)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)

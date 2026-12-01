@@ -29,7 +29,7 @@ final class HowToWindowController {
             window.isReleasedWhenClosed = false
             self.window = window
         }
-        window?.contentView = NSHostingView(rootView: view)
+        window?.contentView = NSHostingView(rootView: view.followsTextSize())
         window?.center()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -39,57 +39,67 @@ final class HowToWindowController {
 private struct HowToView: View {
     let content: HowToContent
     let close: () -> Void
+    @Environment(\.textScale) private var textScale
+    /// The widest key on the page: every card's key column is this wide, so all the descriptions
+    /// start at one edge and use the rest of the width.
+    @State private var keyWidth: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            HStack(spacing: Theme.Space.l) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Talk anywhere you can type.").font(.title2.weight(.semibold))
+                    Text("Talk anywhere you can type.").themeFont(.title)
                     Text("Hold a key, talk, let go. Your words appear where the cursor is.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                 }
             }
 
-            HowToCard(title: "Hold, talk, let go") {
-                ForEach(Array(content.modes.enumerated()), id: \.offset) { _, entry in
-                    HowToRow(keys: entry.keys, text: Self.describe(entry.mode))
-                }
-            }
-
-            HowToCard(title: "While you talk") {
-                HowToRow(keys: "Double-tap \(content.hotkey)", text: "Hands-free: keep talking with nothing held. Tap \(content.hotkey) again to finish.")
-                HowToRow(keys: "esc", text: "Cancel a recording, or stop one that's still being transcribed.")
-                HowToRow(keys: "\u{201C}New line\u{201D}", text: "Or \u{201C}new paragraph\u{201D}, to break lines as you go.")
-                HowToRow(keys: "\u{201C}Scratch that\u{201D}", text: "On its own, undoes the last dictation; at the end of a sentence, drops that one.")
-                if content.hasModes {
-                    HowToRow(keys: "\u{201C}…as bullets\u{201D}", text: "Tell Compose the form you want: an email, a message, bullets, a prompt.")
-                }
-            }
-
-            HowToCard(title: "Anywhere") {
-                if let pasteLast = content.pasteLast {
-                    HowToRow(keys: pasteLast, text: "Type your last dictation again.")
-                }
-                if let meeting = content.meeting {
-                    HowToRow(keys: meeting, text: "Start Meeting Notes; press it again to stop and write the summary.")
-                }
-                HowToRow(keys: "Snippets", text: "Say a phrase like \u{201C}my email\u{201D} and saved text goes in instead.")
-                HowToRow(keys: "Menu bar", text: "Click Murmur's bars: today's words, meeting notes, recent dictations, the Library.")
-            }
+            HowToCard(title: "Hold, talk, let go", rows: holdRows, keyWidth: keyWidth)
+            HowToCard(title: "While you talk", rows: talkRows, keyWidth: keyWidth)
+            HowToCard(title: "Anywhere", rows: anywhereRows, keyWidth: keyWidth)
 
             HStack {
-                Text("Open this again from Settings → About.").font(.caption).foregroundStyle(.secondary)
+                Text("Open this again from Settings → About.").captionStyle()
                 Spacer()
                 Button("Got It", action: close)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }
         }
-        .padding(24)
-        .frame(width: 560)
+        .padding(Theme.Space.xxl)
+        .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
+        .onPreferenceChange(KeyWidthKey.self) { keyWidth = $0 }
+    }
+
+    private var holdRows: [HowToItem] {
+        content.modes.map { HowToItem(keys: $0.keys, text: Self.describe($0.mode)) }
+    }
+
+    private var talkRows: [HowToItem] {
+        var rows = [
+            HowToItem(keys: "Double-tap \(content.hotkey)", text: "Hands-free: keep talking with nothing held. Tap \(content.hotkey) again to finish."),
+            HowToItem(keys: "esc", text: "Cancel a recording, or stop one that's still being transcribed."),
+            HowToItem(keys: "\u{201C}New line\u{201D}", text: "Or \u{201C}new paragraph\u{201D}, to break lines as you go."),
+            HowToItem(keys: "\u{201C}Scratch that\u{201D}", text: "On its own, undoes the last dictation; at the end of a sentence, drops that one."),
+        ]
+        if content.hasModes {
+            rows.append(HowToItem(keys: "\u{201C}…as bullets\u{201D}", text: "Tell Compose the form you want: an email, a message, bullets, a prompt."))
+        }
+        return rows
+    }
+
+    private var anywhereRows: [HowToItem] {
+        var rows: [HowToItem] = []
+        if let pasteLast = content.pasteLast { rows.append(HowToItem(keys: pasteLast, text: "Type your last dictation again.")) }
+        if let meeting = content.meeting {
+            rows.append(HowToItem(keys: meeting, text: "Start Meeting Notes; press it again to stop and write the summary."))
+        }
+        rows.append(HowToItem(keys: "Snippets", text: "Say a phrase like \u{201C}my email\u{201D} and saved text goes in instead."))
+        rows.append(HowToItem(keys: "Menu bar", text: "Click Murmur's bars: today's words, meeting notes, recent dictations, the Library."))
+        return rows
     }
 
     static func describe(_ mode: DictationMode) -> String {
@@ -102,36 +112,49 @@ private struct HowToView: View {
     }
 }
 
-private struct HowToCard<Rows: View>: View {
+private struct HowToItem {
+    let keys: String
+    let text: String
+}
+
+/// The widest key chip on the page.
+private struct KeyWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A group of keys and what they do: the key column as wide as the page's widest key, the
+/// descriptions across the rest of the card.
+private struct HowToCard: View {
     let title: String
-    @ViewBuilder let rows: Rows
+    let rows: [HowToItem]
+    let keyWidth: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             GroupLabel(title)
-            rows
+            ForEach(rows, id: \.keys) { row in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                    Text(row.keys)
+                        .themeFont(.keyLarge)
+                        .padding(.horizontal, Theme.Space.s)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
+                        .fixedSize()
+                        // Its own width, before the shared column width is applied.
+                        .background(GeometryReader { proxy in Color.clear.preference(key: KeyWidthKey.self, value: proxy.size.width) })
+                        .frame(width: keyWidth, alignment: .leading)
+                    Text(row.text)
+                        .themeFont(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
-        .padding(14)
+        .padding(Theme.Space.l - 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
-    }
-}
-
-private struct HowToRow: View {
-    let keys: String
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(keys)
-                .font(.system(.callout, design: .rounded).weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.accent.opacity(0.14)))
-                .frame(minWidth: 140, alignment: .leading)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
+        .cardBackground()
     }
 }
 #endif

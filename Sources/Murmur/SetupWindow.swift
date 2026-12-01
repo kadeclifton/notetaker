@@ -24,7 +24,7 @@ final class SetupWindowController {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Set up Murmur"
-            window.contentView = NSHostingView(rootView: view)
+            window.contentView = NSHostingView(rootView: view.followsTextSize())
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
@@ -193,9 +193,10 @@ struct SetupView: View {
     @ObservedObject var downloader: ModelDownloader
     let actions: SetupActions
     @State private var choice: WhisperModelOption = .recommended()
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
             header
 
             if model.usesLocalWhisper {
@@ -211,8 +212,8 @@ struct SetupView: View {
                     }
                 } else {
                     step(done: model.whisperInstalled, title: "Install whisper.cpp",
-                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs  "
-                            + Homebrew.whisperCommand + "  (a minute or two). This step ticks itself when it's done.") {
+                         detail: "The speech recognizer. Click Install: a Terminal window opens and runs "
+                            + Self.code(Homebrew.whisperCommand) + " (a minute or two). This step ticks itself when it's done.") {
                         Button("Install in Terminal") { actions.installInTerminal(homebrewInstalled: true) }
                         Button("Copy Command") { actions.copyInstallCommand(homebrewInstalled: true) }
                     }
@@ -247,7 +248,7 @@ struct SetupView: View {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Test box: dictate here to check Murmur works")
                     if !model.tried, let issue = model.lastIssue {
-                        Text("What went wrong: " + issue).font(.caption).foregroundStyle(.red)
+                        InlineMessage(kind: .error, text: "What went wrong: " + issue)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -256,21 +257,26 @@ struct SetupView: View {
 
             if !(model.accessibility && model.inputMonitoring) {
                 Text("Already switched on in System Settings but still not ticked here? After an update the old switch no longer applies.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .captionStyle()
                 Button("Reset Murmur's Permissions and Ask Again") { actions.resetPermissions() }
                     .controlSize(.small)
             }
 
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").font(.subheadline.weight(.semibold))
-                Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").font(.caption).foregroundStyle(.secondary)
+                Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
+                Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
                 if let local = model.localLLM {
-                    Text("Found \(local)").font(.caption).foregroundStyle(.secondary)
+                    Text("Found \(local)").captionStyle()
                 } else {
-                    Text("Install Ollama (brew install ollama, then ollama serve) and run  ollama pull qwen3:4b  for cleanup and  ollama pull \(LocalLLM.suggestedComposeModel())  for compose. On an 8 GB Mac, qwen3:4b alone.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(Self.markdown(Self.ollamaAdvice(composeModel: LocalLLM.suggestedComposeModel())))
+                        .captionStyle()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Button("Open Settings File") { actions.openSettingsFile() }
+                    .buttonStyle(.link)
+                    .themeFont(.caption)
+                    .tint(Theme.accentText)
             }
 
             Spacer(minLength: 0)
@@ -284,15 +290,14 @@ struct SetupView: View {
             }
             HStack {
                 if model.ready {
-                    Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.readyText)
                     Button("How to Use…") { actions.showHowTo() }
                 }
                 Spacer()
-                Button("Open Settings File") { actions.openSettingsFile() }
             }
         }
-        .padding(24)
-        .frame(width: 560)
+        .padding(Theme.Space.xxl)
+        .frame(width: 560 * textScale)
         .fixedSize(horizontal: false, vertical: true)
         .tint(Theme.accent)
         .onAppear { if model.modelInstalled, let current = model.currentModel { choice = current } }
@@ -300,17 +305,17 @@ struct SetupView: View {
 
     private var header: some View {
         let progress = model.progress
-        return HStack(alignment: .center, spacing: 14) {
+        return HStack(alignment: .center, spacing: Theme.Space.l) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").font(.title2.weight(.semibold))
+                Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").themeFont(.title)
                 Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .themeFont(.callout).foregroundStyle(Theme.secondaryText)
                 HStack(spacing: 8) {
                     ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
                         .progressViewStyle(.linear)
                         .frame(maxWidth: 220)
-                    Text("\(progress.done) of \(progress.total) done").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(progress.done) of \(progress.total) done").captionStyle().monospacedDigit()
                 }
                 .padding(.top, 2)
             }
@@ -319,68 +324,129 @@ struct SetupView: View {
     }
 
     @ViewBuilder
+    /// The choice of model sits inside its step's card, so it reads as part of that step.
     private var modelStep: some View {
-        step(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
-             detail: model.modelInstalled
-                ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
-                : "Stays on this Mac. Nothing you say is uploaded.") {
-            EmptyView()
-        }
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $choice) {
-                ForEach(WhisperModelOption.catalog) { option in
-                    Text("\(option.title): \(option.detail) · \(option.megabytes) MB"
-                         + (option == WhisperModelOption.recommended() ? " · recommended for this Mac" : "")).tag(option)
+        stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
+                 detail: model.modelInstalled
+                    ? "Using \(model.currentModel?.title ?? "your configured model"). Switch any time in Settings → Speech."
+                    : "Stays on this Mac. Nothing you say is uploaded.",
+                 buttons: { EmptyView() }) {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    ForEach(WhisperModelOption.catalog) { option in
+                        ModelChoiceRow(option: option, chosen: option == choice,
+                                       recommended: option == WhisperModelOption.recommended()) { choice = option }
+                    }
                 }
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            .disabled(downloader.isDownloading)
+                .disabled(downloader.isDownloading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Speech model")
 
-            switch downloader.state {
-            case let .downloading(option, progress):
-                HStack {
-                    ProgressView(value: progress)
-                    Text("\(Int(progress * 100))% of \(option.megabytes) MB").font(.caption).monospacedDigit()
-                    Button("Cancel") { actions.cancelDownload() }
+                switch downloader.state {
+                case let .downloading(option, progress):
+                    HStack {
+                        ProgressView(value: progress)
+                        Text("\(Int(progress * 100))% of \(option.megabytes) MB").themeFont(.caption).monospacedDigit()
+                        Button("Cancel") { actions.cancelDownload() }
+                    }
+                case let .failed(message):
+                    InlineMessage(kind: .error, text: message)
+                    Button("Try Again") { actions.download(choice) }
+                case .idle:
+                    Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
+                        actions.download(choice)
+                    }
+                    .disabled(model.modelInstalled && choice == model.currentModel)
                 }
-            case let .failed(message):
-                Text(message).font(.caption).foregroundStyle(.red)
-                Button("Try Again") { actions.download(choice) }
-            case .idle:
-                Button(model.modelInstalled && choice == model.currentModel ? "Downloaded" : "Download and Use") {
-                    actions.download(choice)
-                }
-                .disabled(model.modelInstalled && choice == model.currentModel)
             }
+            .controlSize(.small)
+            .padding(.top, Theme.Space.xs)
         }
-        .padding(.leading, 30)
     }
 
     /// A step as a card: a green check once done, a ring until then, with the buttons that do it.
     private func step<Buttons: View>(done: Bool, title: String, detail: String,
                                      @ViewBuilder buttons: () -> Buttons) -> some View {
+        stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
+    }
+
+    /// A command as a code span that never breaks across lines.
+    static func code(_ command: String) -> String {
+        "`" + command.replacingOccurrences(of: " ", with: "\u{00A0}") + "`"
+    }
+
+    /// What to install for cleanup and compose: one model when this Mac's best compose model is
+    /// the cleanup model too.
+    static func ollamaAdvice(composeModel: String) -> String {
+        let start = "Install Ollama (" + code("brew install ollama") + ", then " + code("ollama serve") + "), then run "
+        if composeModel == "qwen3:4b" {
+            return start + code("ollama pull qwen3:4b") + ". It does both cleanup and compose on this Mac."
+        }
+        return start + code("ollama pull qwen3:4b") + " for cleanup and " + code("ollama pull \(composeModel)")
+            + " for compose. On an 8 GB Mac, use qwen3:4b for both."
+    }
+
+    /// Text with `code` set in the monospaced font, for commands.
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    /// A step as a card; `extra` shows inside it whether or not the step is done.
+    private func stepCard<Buttons: View, Extra: View>(done: Bool, title: String, detail: String,
+                                                      @ViewBuilder buttons: () -> Buttons,
+                                                      @ViewBuilder extra: () -> Extra) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
-                .font(.title3)
+                .themeFont(.section)
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityLabel(done ? "Done" : "Not done yet")
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(title).themeFont(.headline)
+                Text(Self.markdown(detail)).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
                     HStack { buttons() }.controlSize(.small).padding(.top, 2)
                 }
+                extra()
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(Theme.Space.m)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
         .animation(.easeOut(duration: 0.2), value: done)
     }
 }
+/// One speech model to choose: a radio mark, its name, what it's like and its size. Drawn here
+/// rather than with the system radio group, whose unselected buttons read as disabled on macOS 26.
+private struct ModelChoiceRow: View {
+    let option: WhisperModelOption
+    let chosen: Bool
+    let recommended: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(chosen ? Theme.accent : Theme.secondaryText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title + (recommended ? " · recommended for this Mac" : "")).themeFont(.callout).fontWeight(.medium)
+                    Text("\(option.detail) · \(option.megabytes) MB").captionStyle()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.Space.xs)
+            .padding(.vertical, 3)
+        }
+        .buttonStyle(RowButtonStyle(cornerRadius: Theme.Radius.small))
+        .accessibilityLabel("\(option.title), \(option.detail), \(option.megabytes) megabytes" + (recommended ? ", recommended" : ""))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 /// Homebrew, which provides whisper.cpp.
 enum Homebrew {
     /// Apple Silicon installs to /opt/homebrew; older setups used /usr/local.

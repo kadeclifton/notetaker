@@ -61,7 +61,7 @@ final class PillModel: ObservableObject {
 final class PillController {
     let model = PillModel()
     private let panel: NSPanel
-    private let hosting: NSHostingView<PillView>
+    private let hosting: NSHostingView<PillRoot>
     private var flashTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
     /// True while Murmur itself moves the pill, so only the user's drags are saved.
@@ -96,7 +96,7 @@ final class PillController {
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     init() {
-        hosting = NSHostingView(rootView: PillView(model: model))
+        hosting = NSHostingView(rootView: PillRoot(model: model))
         // Report the pill's size without pinning the view to it, so the panel can glide between sizes.
         hosting.sizingOptions = [.intrinsicContentSize]
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 220, height: 48),
@@ -264,13 +264,30 @@ private final class DragOverlay: NSView {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
+/// The pill at the text size picked in Settings.
+struct PillRoot: View {
+    let model: PillModel
+
+    var body: some View {
+        PillView(model: model).followsTextSize()
+    }
+}
+
 struct PillView: View {
     @ObservedObject var model: PillModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.textScale) private var textScale
 
+    /// At the default text size; it grows with the text.
     static let height: CGFloat = 32
     /// Room around the capsule for its shadow.
     static let margin: CGFloat = 8
+    /// Secondary text on the pill. The pill floats over any wallpaper, so this is the label color
+    /// at 78% rather than the system gray: 4.9:1 or better on the dark HUD and on Liquid Glass over
+    /// light, dark or mid-gray backgrounds.
+    static let secondary = Color.primary.opacity(0.78)
+    /// The waveform and the working bars: the pill is always dark, so white.
+    static let ink = Color.white
 
     var body: some View {
         ZStack {
@@ -278,14 +295,14 @@ struct PillView: View {
                 .id(model.phase.kind)
                 .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.94)))
         }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .font(.system(size: (12 * textScale).rounded(), weight: .medium, design: .rounded))
         .fixedSize()
         .padding(.horizontal, 14)
         // Fills the panel while it glides to a new size; the capsule clips what does not fit yet.
         .frame(minWidth: 0, maxWidth: .infinity)
-        .frame(height: Self.height)
+        .frame(height: (Self.height * textScale).rounded())
         .clipShape(Capsule())
-        .modifier(PillSurface())
+        .modifier(PillSurface(height: (Self.height * textScale).rounded()))
         .padding(Self.margin)
         .scaleEffect(model.visible || reduceMotion ? 1 : 0.88)
         .opacity(model.visible ? 1 : 0)
@@ -321,7 +338,7 @@ struct PillView: View {
                     KeyCap(model.hotkeyName)
                     Text("to finish")
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Self.secondary)
 
             case let .processing(step):
                 ThinkingBars()
@@ -330,7 +347,7 @@ struct PillView: View {
                     KeyCap("esc")
                     Text("to cancel")
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Self.secondary)
 
             case let .status(text):
                 ThinkingBars()
@@ -339,7 +356,7 @@ struct PillView: View {
             case let .message(text, isError):
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "xmark.circle.fill")
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isError ? Color.yellow : Color.secondary)
+                    .foregroundStyle(isError ? Color.yellow : Self.secondary)
                 Text(text).lineLimit(1).truncationMode(.tail).frame(maxWidth: 440)
 
             case let .done(text):
@@ -354,7 +371,7 @@ struct PillView: View {
             .monospacedDigit()
             .contentTransition(.numericText())
             .animation(.snappy, value: Int(model.elapsed))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Self.secondary)
     }
 
     @ViewBuilder
@@ -378,11 +395,16 @@ struct PillView: View {
 
 /// Liquid Glass on macOS 26; before that, the dark frosted material of the system's own HUDs.
 private struct PillSurface: ViewModifier {
+    let height: CGFloat
+
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
+            // Dark glass, like the HUD before it: the same pill on every macOS, and the waveform,
+            // the check and the warning keep their contrast over any wallpaper.
             content
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(.regular.tint(Color.black.opacity(0.5)), in: Capsule())
+                .environment(\.colorScheme, .dark)
         } else {
             frosted(content)
         }
@@ -393,7 +415,7 @@ private struct PillSurface: ViewModifier {
 
     private func frosted(_ content: Content) -> some View {
         content
-            .background(HUDMaterial())
+            .background(HUDMaterial(height: height))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.25), radius: 5, y: 2)
             .environment(\.colorScheme, .dark)
@@ -402,21 +424,26 @@ private struct PillSurface: ViewModifier {
 
 /// The blurred, dark material behind the system's volume and brightness HUDs, cut to a capsule.
 private struct HUDMaterial: NSViewRepresentable {
+    let height: CGFloat
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
-        view.maskImage = Self.capsuleMask
+        view.maskImage = Self.capsuleMask(height: height)
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        // The text size changed: round ends for the new height.
+        if view.maskImage?.size.height != height { view.maskImage = Self.capsuleMask(height: height) }
+    }
 
     /// Stretches to any width; the round ends keep their shape.
-    private static let capsuleMask: NSImage = {
-        let radius = PillView.height / 2
-        let image = NSImage(size: NSSize(width: PillView.height + 1, height: PillView.height), flipped: false) { rect in
+    static func capsuleMask(height: CGFloat) -> NSImage {
+        let radius = height / 2
+        let image = NSImage(size: NSSize(width: height + 1, height: height), flipped: false) { rect in
             NSColor.black.setFill()
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
             return true
@@ -424,16 +451,22 @@ private struct HUDMaterial: NSViewRepresentable {
         image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
         image.resizingMode = .stretch
         return image
-    }()
+    }
 }
 
-/// The red recording light, breathing gently (still with Reduce Motion).
+/// The red recording light, breathing gently between full and 60% (still with Reduce Motion).
 private struct RecordingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
     var body: some View {
         Image(systemName: "circle.fill")
             .font(.system(size: 8))
-            .foregroundStyle(.red)
-            .symbolEffect(.pulse, options: .repeating)
+            .foregroundStyle(Theme.recording)
+            // Never below 60%, so it always reads as a red light.
+            .opacity(dim ? 0.6 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: dim)
+            .onAppear { if !reduceMotion { dim = true } }
             .accessibilityHidden(true)
     }
 }
@@ -468,7 +501,7 @@ private struct Waveform: View {
                 let rect = CGRect(x: CGFloat(index) * (Self.bar + Self.gap), y: (size.height - height) / 2,
                                   width: Self.bar, height: height)
                 context.opacity = Self.fade(index: index, count: levels.count)
-                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .foreground)
+                context.fill(Path(roundedRect: rect, cornerRadius: Self.bar / 2), with: .color(PillView.ink))
             }
         }
         .frame(width: CGFloat(levels.count) * (Self.bar + Self.gap) - Self.gap, height: 16)
@@ -493,7 +526,7 @@ private struct Waveform: View {
 /// Murmur's own 13 bars, a ripple running through them while it works. Still with Reduce Motion.
 private struct ThinkingBars: View {
     var body: some View {
-        BrandBars(height: 16, fill: .foreground, animating: true)
+        BrandBars(height: 16, fill: .color(PillView.ink), animating: true)
             .foregroundStyle(.primary)
     }
 }
@@ -517,6 +550,8 @@ private struct ModeTag: View {
         case .clean, .compose, .edit:
             Text(mode.title)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)

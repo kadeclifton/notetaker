@@ -23,21 +23,21 @@ struct MarkdownView: View {
         switch block {
         case let .heading(level, text):
             Text(inline(text))
-                .font(level == 1 ? .title.weight(.bold) : level == 2 ? .title2.weight(.semibold) : .headline)
+                .themeFont(level == 1 ? .pageTitle : level == 2 ? .title : .headline)
                 .padding(.top, level <= 2 ? 10 : 6)
         case let .bullet(text, indent):
-            ListItemRow(indent: indent, marker: Text("•").foregroundStyle(.secondary)) { Text(inline(text)) }
+            ListItemRow(indent: indent, marker: Text("•").foregroundStyle(Theme.secondaryText)) { Text(inline(text)) }
         case let .task(text, done, indent):
             ListItemRow(indent: indent, marker: Text(Image(systemName: done ? "checkmark.circle.fill" : "circle"))
-                .foregroundStyle(done ? Color.green : Color.secondary)) {
-                Text(inline(text)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+                .foregroundStyle(done ? Theme.readyText : Theme.secondaryText)) {
+                Text(done ? struckThrough(text) : inline(text)).foregroundStyle(done ? Theme.secondaryText : Color.primary)
             }
         case let .numbered(marker, text, indent):
-            ListItemRow(indent: indent, marker: Text(marker).monospacedDigit().foregroundStyle(.secondary)) { Text(inline(text)) }
+            ListItemRow(indent: indent, marker: Text(marker).monospacedDigit().foregroundStyle(Theme.secondaryText)) { Text(inline(text)) }
         case let .quote(text):
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(.tertiary).frame(width: 3)
-                Text(inline(text)).foregroundStyle(.secondary)
+                Text(inline(text)).foregroundStyle(Theme.secondaryText)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .rule:
@@ -47,6 +47,15 @@ struct MarkdownView: View {
         case let .turn(time, speaker, text):
             TranscriptBubble(speaker: speaker, time: time, text: text)
         }
+    }
+
+    /// A finished task: the task struck through, but not the bold owner ("**Sam**: book the room").
+    static func struckThrough(_ text: String) -> AttributedString {
+        var attributed = inline(text)
+        for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) != true {
+            attributed[run.range].swiftUI.strikethroughStyle = Text.LineStyle(pattern: .solid)
+        }
+        return attributed
     }
 
     static func inline(_ text: String) -> AttributedString {
@@ -84,8 +93,8 @@ struct TranscriptBubble: View {
                 Text(speaker).fontWeight(.semibold)
                 Text(time).monospacedDigit()
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .themeFont(.caption)
+            .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 6)
             Text(MarkdownView.inline(text))
                 .textSelection(.enabled)
@@ -122,7 +131,7 @@ struct TypingIndicator: View {
                         .offset(y: CGFloat(-2 * wave))
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(Capsule().fill(.quinary))
@@ -154,7 +163,7 @@ struct StyleChip: View {
 
     var body: some View {
         Text(style.title)
-            .font(.caption2.weight(.semibold))
+            .themeFont(.captionStrong)
             .foregroundStyle(Self.color(style))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -211,7 +220,7 @@ struct KeyCap: View {
 
     var body: some View {
         Text(name)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .themeFont(.key)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.quaternary))
