@@ -429,6 +429,7 @@ struct WeekBars: View {
 /// Which keys do what: "fn  dictate", "fn⌃  clean up".
 private struct HintsGrid: View {
     let hints: [MenuState.Hint]
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
@@ -445,7 +446,7 @@ private struct HintsGrid: View {
     private func cell(_ hint: MenuState.Hint) -> some View {
         HStack(spacing: 6) {
             KeyCap(hint.keys)
-            Text(hint.action).themeFont(.caption).foregroundStyle(Theme.secondaryText)
+            Text(hint.action).themeFont(scale > 1 ? .callout : .caption).foregroundStyle(Theme.secondaryText)
         }
         .accessibilityElement(children: .combine)
     }
@@ -612,11 +613,13 @@ private struct FooterButton: View {
 private struct FooterLabel: View {
     let title: String
     let symbol: String
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 14)).frame(height: 16)
-            Text(title).themeFont(.caption)
+            // The icon grows with Text Size, like the label under it.
+            Image(systemName: symbol).font(.system(size: (14 * scale).rounded())).frame(height: (16 * scale).rounded())
+            Text(title).themeFont(scale > 1 ? .callout : .caption)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)

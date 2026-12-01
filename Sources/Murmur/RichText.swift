@@ -30,7 +30,7 @@ struct MarkdownView: View {
         case let .task(text, done, indent):
             ListItemRow(indent: indent, marker: Text(Image(systemName: done ? "checkmark.circle.fill" : "circle"))
                 .foregroundStyle(done ? Theme.readyText : Theme.secondaryText)) {
-                Text(inline(text)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+                taskText(text, done: done).foregroundStyle(done ? .secondary : .primary)
             }
         case let .numbered(marker, text, indent):
             ListItemRow(indent: indent, marker: Text(marker).monospacedDigit().foregroundStyle(Theme.secondaryText)) { Text(inline(text)) }
@@ -47,6 +47,18 @@ struct MarkdownView: View {
         case let .turn(time, speaker, text):
             TranscriptBubble(speaker: speaker, time: time, text: text)
         }
+    }
+
+    /// A task's text, struck through when done, except a leading "**Owner**:", which stays
+    /// readable so you can still see whose it was.
+    static func taskText(_ text: String, done: Bool) -> Text {
+        guard done else { return Text(inline(text)) }
+        if text.hasPrefix("**"), let close = text.range(of: "**:", range: text.index(text.startIndex, offsetBy: 2)..<text.endIndex) {
+            let owner = String(text[..<close.upperBound])
+            let rest = String(text[close.upperBound...])
+            return Text(inline(owner)) + Text(inline(rest)).strikethrough()
+        }
+        return Text(inline(text)).strikethrough()
     }
 
     static func inline(_ text: String) -> AttributedString {

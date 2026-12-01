@@ -266,12 +266,19 @@ struct SetupView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
                 Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
+                    .fixedSize(horizontal: false, vertical: true)
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text(Self.markdown("Install Ollama (`brew install ollama`, then `ollama serve`) and run `ollama pull qwen3:4b` for cleanup and `ollama pull \(LocalLLM.suggestedComposeModel())` for compose. On an 8 GB Mac, `qwen3:4b` alone."))
+                    Text(Self.markdown(Self.ollamaHelp(composeModel: LocalLLM.suggestedComposeModel())))
                         .captionStyle()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                // Choosing the model (or an API key instead) is done in the settings file.
+                Button("Open Settings File") { actions.openSettingsFile() }
+                    .buttonStyle(.link)
+                    .themeFont(.caption)
+                    .padding(.top, 2)
             }
 
             Spacer(minLength: 0)
@@ -283,13 +290,12 @@ struct SetupView: View {
                         model.launchAtLogin = enabled
                     }))
             }
-            HStack {
-                if model.ready {
+            if model.ready {
+                HStack {
                     Label("Ready. Hold \(model.hotkey) and talk.", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.readyText)
                     Button("How to Use…") { actions.showHowTo() }
+                    Spacer()
                 }
-                Spacer()
-                Button("Open Settings File") { actions.openSettingsFile() }
             }
         }
         .padding(Theme.Space.xxl)
@@ -369,10 +375,26 @@ struct SetupView: View {
         stepCard(done: done, title: title, detail: detail, buttons: buttons) { EmptyView() }
     }
 
-    /// Text with `code` set in the monospaced font, for commands.
+    /// How to get a local model. One command when the same model does cleanup and Compose (an
+    /// 8 GB Mac), else one for each.
+    static func ollamaHelp(composeModel: String) -> String {
+        let install = "Install Ollama (`brew install ollama`, then `ollama serve`), then run "
+        return composeModel == "qwen3:4b"
+            ? install + "`ollama pull qwen3:4b`. It does both cleanup and Compose."
+            : install + "`ollama pull qwen3:4b` for cleanup and `ollama pull \(composeModel)` for Compose."
+    }
+
+    /// Text with `code` set in the monospaced font, for commands. A command never breaks across
+    /// lines: its spaces are no-break spaces and its hyphens are followed by a word joiner.
     static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        var parts = text.components(separatedBy: "`")
+        for i in stride(from: 1, to: parts.count, by: 2) {
+            parts[i] = parts[i].replacingOccurrences(of: " ", with: "\u{00A0}")
+                .replacingOccurrences(of: "-", with: "-\u{2060}")
+        }
+        let joined = parts.joined(separator: "`")
+        return (try? AttributedString(markdown: joined, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(joined)
     }
 
     /// A step as a card; `extra` shows inside it whether or not the step is done.
