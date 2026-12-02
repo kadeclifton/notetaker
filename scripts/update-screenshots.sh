@@ -19,7 +19,6 @@ SHOTS=(
     compose
     live-transcript
     library-meetings
-    settings-general
     widget-medium
     call-offer
 )
