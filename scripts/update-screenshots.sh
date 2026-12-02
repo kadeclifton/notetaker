@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Refreshes the screenshots in docs/images from the app's own screenshot tests: Murmur --snapshots
 # opens every window and state with made-up data, the same run CI does on every change, and this
-# copies the ones the docs show. They use your Mac's current appearance (Light or Dark).
+# copies the ones the docs show. Each is made twice: docs/images/<name>.png in the light appearance
+# and docs/images/dark/<name>.png in the dark one, whatever your Mac is set to.
 #
 #   scripts/update-screenshots.sh           # uses build/Murmur.app, building it first if missing
 #   scripts/update-screenshots.sh --build   # rebuilds the app first
@@ -33,25 +34,26 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-if ! "$APP/Contents/MacOS/Murmur" --snapshots "$WORK"; then
-    mkdir -p "$ROOT/build"
-    cp "$WORK/report.md" "$ROOT/build/screenshot-report.md" 2>/dev/null || true
-    echo "Some windows drew nothing; see build/screenshot-report.md. docs/images is unchanged." >&2
-    exit 1
-fi
-
-missing=()
-for name in "${SHOTS[@]}"; do
-    [[ -s "$WORK/$name.png" ]] || missing+=("$name")
+for appearance in light dark; do
+    if ! "$APP/Contents/MacOS/Murmur" --snapshots "$WORK/$appearance" --appearance "$appearance"; then
+        mkdir -p "$ROOT/build"
+        cp "$WORK/$appearance/report.md" "$ROOT/build/screenshot-report.md" 2>/dev/null || true
+        echo "Some windows drew nothing ($appearance); see build/screenshot-report.md. docs/images is unchanged." >&2
+        exit 1
+    fi
+    missing=()
+    for name in "${SHOTS[@]}"; do
+        [[ -s "$WORK/$appearance/$name.png" ]] || missing+=("$name")
+    done
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo "No screenshot named: ${missing[*]}. Update SHOTS to match Snapshots.swift." >&2
+        exit 1
+    fi
 done
-if [[ ${#missing[@]} -gt 0 ]]; then
-    echo "No screenshot named: ${missing[*]}. Update SHOTS to match Snapshots.swift." >&2
-    exit 1
-fi
 
-mkdir -p "$OUT"
+mkdir -p "$OUT/dark"
 for name in "${SHOTS[@]}"; do
-    cp "$WORK/$name.png" "$OUT/$name.png"
+    cp "$WORK/light/$name.png" "$OUT/$name.png"
+    cp "$WORK/dark/$name.png" "$OUT/dark/$name.png"
 done
-APPEARANCE="$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light)"
-echo "Updated ${#SHOTS[@]} images in docs/images ($APPEARANCE appearance)."
+echo "Updated ${#SHOTS[@]} images in docs/images, light and dark."

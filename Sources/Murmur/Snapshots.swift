@@ -10,6 +10,9 @@ import MurmurWidgetViews
 /// each as a PNG in <folder> with a report.md, and exits with 1 if any of them drew nothing (a
 /// window can open and stay blank, as Settings once did). CI runs it on every push and attaches the
 /// folder to the run, so a design change can be looked at without installing it.
+///
+/// `--appearance light` or `--appearance dark` draws every window in that appearance instead of the
+/// Mac's own, which is how scripts/update-screenshots.sh makes both sets of the docs' images.
 @MainActor
 enum Snapshots {
     static func folder(in arguments: [String] = CommandLine.arguments) -> URL? {
@@ -17,7 +20,18 @@ enum Snapshots {
         return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
     }
 
+    /// The appearance `--appearance` asks for, or nil to follow the Mac's.
+    static func appearance(in arguments: [String] = CommandLine.arguments) -> NSAppearance? {
+        guard let index = arguments.firstIndex(of: "--appearance"), index + 1 < arguments.count else { return nil }
+        switch arguments[index + 1].lowercased() {
+        case "dark": return NSAppearance(named: .darkAqua)
+        case "light": return NSAppearance(named: .aqua)
+        default: return nil
+        }
+    }
+
     static func run(into folder: URL) async -> Int32 {
+        if let appearance = appearance() { NSApp.appearance = appearance }
         let camera = Camera(folder: folder)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
