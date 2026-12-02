@@ -80,6 +80,13 @@ struct GeneralTab: View {
 private struct StatsSection: View {
     let controller: DictationController
     @State private var confirmReset = false
+    /// The person's own typing speed, which time saved is measured against.
+    @AppStorage(TypingSpeed.defaultsKey) private var typingSpeed = TypingSpeed.standard
+
+    /// The typing speed, kept within a sensible range whatever is typed into the field.
+    private var speed: Binding<Int> {
+        Binding(get: { TypingSpeed.clamped(typingSpeed) }, set: { typingSpeed = TypingSpeed.clamped($0) })
+    }
 
     var body: some View {
         let today = controller.stats.summary(lastDays: 1)
@@ -103,15 +110,32 @@ private struct StatsSection: View {
                 }
             }
             .padding(.vertical, Theme.Space.xs)
+            LabeledContent("Your typing speed") {
+                HStack(spacing: Theme.Space.xs) {
+                    TextField("Typing speed", value: speed, format: .number)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 52)
+                        .accessibilityLabel("Typing speed, in words a minute")
+                    Stepper("Typing speed", value: speed, in: TypingSpeed.range, step: 5)
+                        .labelsHidden()
+                        .accessibilityLabel("Typing speed")
+                    Text("words a minute").foregroundStyle(Theme.secondaryText)
+                }
+            }
             HStack {
-                Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute, on this Mac only.")
+                Text("Time saved compares your words with typing at this speed, on this Mac only. Most people type about \(TypingSpeed.standard) words a minute; an online typing test tells you yours.")
                     .captionStyle()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Reset") { confirmReset = true }.controlSize(.small).fixedSize()
+                Button("Reset Stats") { confirmReset = true }.controlSize(.small).fixedSize()
             }
         }
+        .onChange(of: typingSpeed) { controller.typingSpeedChanged() }
         .confirmationDialog("Reset your dictation stats?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) { controller.resetStats() }
+        } message: {
+            Text("Your typing speed stays as it is.")
         }
     }
 
@@ -119,7 +143,7 @@ private struct StatsSection: View {
     private func tiles(today: UsageStats.Summary, week: UsageStats.Summary, quarter: UsageStats.Summary) -> some View {
         StatTile(value: today.words.formatted(), label: "words today")
         StatTile(value: week.words.formatted(), label: "this week")
-        StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
+        StatTile(value: Self.saved(quarter.minutesSaved(typingAt: speed.wrappedValue)), label: "saved in 90 days")
     }
 
     /// "45 min", "3 h 20 min".

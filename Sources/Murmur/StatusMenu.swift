@@ -166,7 +166,7 @@ final class StatusMenu: NSObject {
         state.meetingShortcut = controller.meetingShortcutName
         let today = controller.stats.summary(lastDays: 1)
         state.wordsToday = today.words
-        state.minutesSavedToday = Int(today.minutesSaved.rounded())
+        state.minutesSavedToday = Int(today.minutesSaved(typingAt: TypingSpeed.current()).rounded())
         state.week = controller.stats.wordsPerDay(last: 7)
         state.recent = controller.recent.items.map {
             MenuState.Recent(id: $0.id, text: $0.preview, date: $0.date, composed: $0.mode == .compose)

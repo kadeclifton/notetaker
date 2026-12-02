@@ -457,6 +457,12 @@ final class DictationController {
         onChange?()
     }
 
+    /// The typing speed changed in Settings: the menu panel and the widget show the new time saved.
+    func typingSpeedChanged() {
+        updateWidget(urgent: true)
+        onChange?()
+    }
+
     /// Counts the words, adds the text to Recent and tells the widget.
     func remember(_ text: String, mode: DictationMode, spoken: TimeInterval = 0) {
         stats.record(words: UsageStats.wordCount(text), spoken: spoken)
@@ -474,7 +480,7 @@ final class DictationController {
         }
         let started = meeting.map { Date().addingTimeInterval(-$0.elapsed) }
         widget.publish(WidgetSnapshot.make(stats: stats, lastMeeting: widgetMeeting, meetingStarted: started,
-                                           hotkey: hotkeyDescription), urgent: urgent)
+                                           hotkey: hotkeyDescription, typingSpeed: TypingSpeed.current()), urgent: urgent)
     }
 
     /// A meeting's notes were saved: the widget shows the newest at once.

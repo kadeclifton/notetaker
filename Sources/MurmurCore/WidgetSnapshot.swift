@@ -58,13 +58,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     }
 
     public static func make(stats: UsageStats, lastMeeting: MeetingFile?, meetingStarted: Date?, hotkey: String,
+                            typingSpeed: Int = TypingSpeed.standard,
                             now: Date = Date(), calendar: Calendar = .current) -> WidgetSnapshot {
         let today = stats.summary(lastDays: 1, now: now, calendar: calendar)
         let start = calendar.startOfDay(for: now)
         let week = stats.wordsPerDay(last: 7, now: now, calendar: calendar).enumerated().map { index, words in
             Day(date: calendar.date(byAdding: .day, value: index - 6, to: start) ?? start, words: words)
         }
-        return WidgetSnapshot(updated: now, wordsToday: today.words, minutesSavedToday: today.minutesSaved, week: week,
+        return WidgetSnapshot(updated: now, wordsToday: today.words, minutesSavedToday: today.minutesSaved(typingAt: typingSpeed), week: week,
                               lastMeeting: lastMeeting.map(Meeting.init(file:)), meetingStarted: meetingStarted,
                               hotkey: hotkey)
     }
