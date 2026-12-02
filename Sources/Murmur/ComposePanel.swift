@@ -187,6 +187,9 @@ final class ComposeController: NSObject, NSWindowDelegate {
         session = nil
         setup = nil
         panel?.orderOut(nil)
+        // Let go of the old session's view, so a spinner from a piece that was still being
+        // written doesn't keep turning in the hidden panel. The next session brings its own.
+        panel?.contentView = nil
         onVisibilityChange?(false)
     }
 

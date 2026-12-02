@@ -3,6 +3,14 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](../../releases).
 
+## 0.3.3
+
+- **Murmur uses next to no power again while you aren't dictating.** Since 0.3.0 the hidden pill
+  kept its working animation running from launch until your first dictation, and the menu bar
+  panel could do the same after closing while Murmur was busy: about 40% of a CPU core, all the
+  time. Every looping animation (the working bars, the recording lights, the typing dots and the
+  spinners) now stops whenever its window is off screen.
+
 ## 0.3.2
 
 - **Time saved, at your typing speed.** Set how many words a minute you type in Settings → General,

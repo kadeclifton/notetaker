@@ -56,6 +56,9 @@ final class PillModel: ObservableObject {
     @Published var liveText = ""
     /// False while the pill fades in or out.
     @Published var visible = false
+    /// Whether the panel is on screen at all. Its looping animations stop while it is not: the
+    /// pill is hidden almost all the time, and its last state (often the working ripple) stays.
+    @Published var onScreen = false
 
     func clearLevels() {
         levels = [Float](repeating: 0, count: Self.historyCount)
@@ -148,6 +151,7 @@ final class PillController {
         if appearing, case .recording = phase { model.clearLevels() }
         model.phase = phase
         if appearing {
+            model.onScreen = true
             layout(animated: false)
             panel.orderFrontRegardless()
         } else {
@@ -215,6 +219,7 @@ final class PillController {
             guard let self, !Task.isCancelled else { return }
             self.hideTask = nil
             self.panel.orderOut(nil)
+            self.model.onScreen = false
             self.laidOutSize = nil
         }
     }
@@ -301,6 +306,7 @@ struct PillView: View {
                 .id(model.phase.kind)
                 .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.94)))
         }
+        .environment(\.animationsRunning, model.onScreen)
         .font(.system(size: (12 * textScale).rounded(), weight: .medium, design: .rounded))
         .fixedSize()
         .padding(.horizontal, 14)

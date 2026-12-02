@@ -22,6 +22,7 @@ final class MeetingLiveWindowController {
         model.controller = controller
         model.refresh()
         makeWindow()
+        model.isShown = true
         timer?.invalidate()
         // Only while the window is open: the transcript grows about every 30 s, the clock ticks by
         // itself. A minimized window counts as open, so it is current when it comes back.
@@ -44,6 +45,7 @@ final class MeetingLiveWindowController {
     func showPreview(turns: [MeetingSegment], elapsed: TimeInterval, pending: Int, warning: String? = nil) -> NSWindow? {
         model.preview(turns: turns, elapsed: elapsed, pending: pending, warning: warning)
         makeWindow()
+        model.isShown = true
         window?.makeKeyAndOrderFront(nil)
         return window
     }
@@ -61,6 +63,14 @@ final class MeetingLiveWindowController {
             if window.frame.origin == .zero { window.center() }
             window.level = model.pinned ? .floating : .normal
             self.window = window
+            // The recording light and the typing dots stop while nobody can see them.
+            let center = NotificationCenter.default
+            for (name, shown) in [(NSWindow.willCloseNotification, false), (NSWindow.didMiniaturizeNotification, false),
+                                  (NSWindow.didDeminiaturizeNotification, true)] {
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.model.isShown = shown }
+                }
+            }
         }
     }
 }
@@ -68,6 +78,8 @@ final class MeetingLiveWindowController {
 @MainActor
 final class MeetingLiveModel: ObservableObject {
     weak var controller: DictationController?
+    /// Whether the window is open and not minimized; its animations run only then.
+    @Published var isShown = false
     @Published private(set) var turns: [MeetingSegment] = []
     /// When the recording started: the clock counts from it, so it is right to the second.
     @Published private(set) var started: Date?
@@ -177,6 +189,7 @@ private struct MeetingLiveView: View {
         .frame(minWidth: MeetingLiveWindowController.minSize.width, minHeight: MeetingLiveWindowController.minSize.height)
         .tint(Theme.accent)
         .followsTextSize()
+        .environment(\.animationsRunning, model.isShown)
     }
 
     private var emptyState: some View {
@@ -222,7 +235,7 @@ private struct MeetingHeader: View {
     private var state: some View {
         if let status = model.status {
             HStack(spacing: Theme.Space.s) {
-                ProgressView().controlSize(.small)
+                Spinner()
                 Text(status).themeFont(.headline)
             }
         } else if model.recording, let started = model.started {
@@ -250,7 +263,10 @@ private struct MeetingHeader: View {
 /// A red light with a soft halo that breathes. Still with Reduce Motion.
 private struct RecordingLight: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.animationsRunning) private var running
     @State private var on = false
+
+    private var breathes: Bool { running && !reduceMotion }
 
     var body: some View {
         ZStack {
@@ -259,8 +275,10 @@ private struct RecordingLight: View {
                 .opacity(on ? 0.4 : 1)
             Circle().fill(Theme.recording).frame(width: 9, height: 9)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: on)
-        .onAppear { if !reduceMotion { on = true } }
+        .animation(breathes ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil, value: on)
+        // Setting `on` without an animation is what ends the endless one.
+        .onAppear { on = breathes }
+        .onChange(of: breathes) { on = breathes }
         .accessibilityHidden(true)
     }
 }
