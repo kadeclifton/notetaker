@@ -12,8 +12,10 @@ public struct WhisperModelOption: Sendable, Hashable, Identifiable {
     /// SHA-256 of the zipped Core ML encoder (`coreMLURL`), checked the same way.
     public var encoderSHA256: String? = nil
 
-    /// Where whisper.cpp's models are published.
-    static let downloadBase = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/")!
+    /// Where whisper.cpp's models are published, at a fixed revision so the files (and their hashes
+    /// below) can't change underneath the app. scripts/check-model-hashes.py, run by CI, checks the
+    /// hashes against this revision and prints the values for a new one.
+    static let downloadBase = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/")!
 
     public var fileName: String { "ggml-\(id).bin" }
     /// What goes in `transcription.whisperCpp.model` (relative to the settings folder).
@@ -21,12 +23,18 @@ public struct WhisperModelOption: Sendable, Hashable, Identifiable {
     public var url: URL { Self.downloadBase.appendingPathComponent(fileName) }
 
     public static let base = WhisperModelOption(
-        id: "base.en", title: "Fastest", detail: "base.en · good for short, clear dictation · any Mac", megabytes: 142)
+        id: "base.en", title: "Fastest", detail: "base.en · good for short, clear dictation · any Mac", megabytes: 142,
+        sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+        encoderSHA256: "8cf860309e2449e2bdc8be834cf838ab2565747ecc8c0ef914ef5975115e192b")
     public static let small = WhisperModelOption(
-        id: "small.en", title: "Balanced", detail: "small.en · accurate and quick on any Apple Silicon Mac", megabytes: 466)
+        id: "small.en", title: "Balanced", detail: "small.en · accurate and quick on any Apple Silicon Mac", megabytes: 466,
+        sha256: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+        encoderSHA256: "b2ef1c506378b825b4b4341979a93e1656b5d6c129f17114cfb8fb78aabc2f89")
     public static let turbo = WhisperModelOption(
         id: "large-v3-turbo-q5_0", title: "Most accurate",
-        detail: "large-v3-turbo · best with names and jargon, any language · slower on a MacBook Air", megabytes: 547)
+        detail: "large-v3-turbo · best with names and jargon, any language · slower on a MacBook Air", megabytes: 547,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        encoderSHA256: "84bedfe895bd7b5de6e8e89a0803dfc5addf8c0c5bc4c937451716bf7cf7988a")
 
     public static let catalog = [base, small, turbo]
 

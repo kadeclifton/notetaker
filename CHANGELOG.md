@@ -3,6 +3,29 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](../../releases).
 
+## 0.3.1
+
+- **Safer updates.** Murmur installs an update only if it is signed through Apple's Developer ID
+  chain by the same developer and carries the release's own version, and cleans up after itself.
+  Speech models and Neural Engine encoders are checked against published SHA-256 hashes before
+  they are used.
+- **Quick presses keep every word.** Pressing the hotkey again right after letting go no longer
+  cuts the end off the first dictation.
+- **Meeting notes are never lost quietly.** If the notes can't be saved, Murmur says so, and it
+  warns when the call's audio has stopped arriving.
+- **Settings changes don't interrupt you.** Changing feedback, meeting or update settings no
+  longer cancels a dictation that is still being transcribed.
+- **Remove Murmur only removes Murmur.** With a custom settings folder it deletes Murmur's own
+  files and nothing else, and it also clears the widget's data. The API keys file is kept
+  readable only by you.
+- **Small fixes.** The live transcript keeps up while its window is minimized, a call banner you
+  hovered closes on its own, the Launch at Login switch updates at once, Return and Space work on
+  the panel's buttons from the keyboard, and Paste Last Again explains when the cursor is in a
+  password field.
+- **Easier to read.** The Compose styles, the pill's mode tag and the widget meet WCAG AA contrast,
+  more of the pill follows Text Size, and every animation respects Reduce Motion. The Library calls
+  Compose's pieces "Writing", like Settings does.
+
 ## 0.3.0
 
 - **A new menu bar panel.** Click Murmur's bars for a panel like Control Center: Murmur's state,

@@ -101,19 +101,6 @@ jobs:
           curl -sf http://127.0.0.1:47999/ >/dev/null || { tail -30 "$RUNNER_TEMP/server.log"; exit 1; }
           kill %1
           grep -iE "coreml|metal" "$RUNNER_TEMP/server.log" | head -10 || true
-      - name: The Core ML encoders Murmur offers exist
-        run: |
-          # The models in the app's catalog, named as whisper.cpp names their encoders: without a
-          # quantization suffix like "-q5_0".
-          names="$(grep -o 'id: "[^"]*"' Sources/MurmurCore/WhisperModels.swift | cut -d'"' -f2 | sed -E 's/-q[0-9]_[0-9]$//' | sort -u)"
-          echo "Models: $(echo $names)"
-          test "$(echo "$names" | grep -c .)" -ge 3
-          for name in $names; do
-            url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$name-encoder.mlmodelc.zip"
-            size="$(curl -sfIL "$url" | grep -i '^content-length' | tail -1 | tr -dc 0-9)"
-            echo "$name: $size bytes"
-            test "${size:-0}" -gt 1000000
-          done
       - name: Make the disk image
         run: |
           brew install create-dmg || true

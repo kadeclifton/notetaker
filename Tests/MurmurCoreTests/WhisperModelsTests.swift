@@ -5,8 +5,9 @@ final class WhisperModelsTests: XCTestCase {
     func testCatalog() {
         XCTAssertEqual(WhisperModelOption.catalog.map(\.id), ["base.en", "small.en", "large-v3-turbo-q5_0"])
         XCTAssertEqual(WhisperModelOption.small.configPath, "models/ggml-small.en.bin")
-        XCTAssertEqual(WhisperModelOption.turbo.url.absoluteString,
-                       "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")
+        XCTAssertTrue(WhisperModelOption.turbo.url.absoluteString.hasPrefix("https://huggingface.co/ggerganov/whisper.cpp/resolve/"))
+        XCTAssertEqual(WhisperModelOption.turbo.url.lastPathComponent, "ggml-large-v3-turbo-q5_0.bin")
+        XCTAssertFalse(WhisperModelOption.turbo.url.absoluteString.contains("/resolve/main/"), "downloads come from a pinned revision")
         XCTAssertEqual(WhisperModelOption.matching(path: "~/.config/murmur/models/ggml-base.en.bin"), .base)
         XCTAssertNil(WhisperModelOption.matching(path: "/custom/ggml-medium.bin"))
         XCTAssertEqual(WhisperModelOption.matching(path: WhisperCppConfig().model), .small, "the default is in the catalog")

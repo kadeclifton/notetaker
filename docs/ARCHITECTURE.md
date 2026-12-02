@@ -120,5 +120,8 @@ with no GitHub remote simply has no updater.
   the images as the run's **screenshots-macos-26** and **screenshots-macos-15** artifacts.
 - **Packaging checks** in CI: the Info.plists and entitlements, the architecture, the widget
   extension, the bundled whisper.cpp (Core ML linked, nothing outside macOS linked, a real
-  transcription server answering on a tiny model), the Core ML encoders the app offers, the disk
-  image, and that two signed builds keep the same designated requirement.
+  transcription server answering on a tiny model), the disk image, and that two signed builds keep
+  the same designated requirement.
+- **Model hashes** in CI: `scripts/check-model-hashes.py` checks that every model and Core ML
+  encoder in the catalog exists at the pinned Hugging Face revision with the SHA-256 the app
+  verifies downloads against.
