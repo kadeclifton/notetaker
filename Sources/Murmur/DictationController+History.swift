@@ -95,7 +95,7 @@ extension DictationController {
         case .meeting?:
             if meeting != nil || meetingStatus != nil { showLiveMeeting() } else { showLibrary(section: .meetings) }
         case let .library(meetings)?:
-            showLibrary(section: meetings ? .meetings : .compose)
+            showLibrary(section: meetings ? .meetings : .writing)
         case let .settings(page)?:
             showSettings(tab: page.flatMap { name in SettingsTab.allCases.first { $0.rawValue.lowercased() == name } })
         case nil:

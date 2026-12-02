@@ -11,6 +11,9 @@ final class MeetingLiveWindowController {
     private var window: NSWindow?
     private var timer: Timer?
 
+    /// The smallest the window can be made, for the window and its content alike.
+    static let minSize = CGSize(width: 380, height: 320)
+
     init() {
         model.onPin = { [weak self] pinned in self?.window?.level = pinned ? .floating : .normal }
     }
@@ -20,14 +23,20 @@ final class MeetingLiveWindowController {
         model.refresh()
         makeWindow()
         timer?.invalidate()
-        // Only while the window is open: the transcript grows about every 30 s, the clock ticks by itself.
+        // Only while the window is open: the transcript grows about every 30 s, the clock ticks by
+        // itself. A minimized window counts as open, so it is current when it comes back.
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.window?.isVisible == true { self.model.refresh() } else { self.timer?.invalidate(); self.timer = nil }
+                if let window = self.window, window.isVisible || window.isMiniaturized {
+                    self.model.refresh()
+                } else {
+                    self.timer?.invalidate()
+                    self.timer = nil
+                }
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -46,7 +55,7 @@ final class MeetingLiveWindowController {
                                   backing: .buffered, defer: false)
             window.title = "Meeting Transcript"
             window.contentView = NSHostingView(rootView: MeetingLiveView(model: model))
-            window.contentMinSize = NSSize(width: 380, height: 320)
+            window.contentMinSize = Self.minSize
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("MurmurMeetingLive")
             if window.frame.origin == .zero { window.center() }
@@ -127,6 +136,7 @@ final class MeetingLiveModel: ObservableObject {
 
 private struct MeetingLiveView: View {
     @ObservedObject var model: MeetingLiveModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -135,17 +145,19 @@ private struct MeetingLiveView: View {
                     ForEach(Array(model.turns.enumerated()), id: \.offset) { index, turn in
                         TranscriptBubble(speaker: turn.speaker.rawValue, time: MeetingTranscript.clock(turn.start), text: turn.text)
                             .id(index)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            // New turns rise into place; with Reduce Motion they only fade in.
+                            .transition(reduceMotion ? AnyTransition.opacity
+                                                     : AnyTransition.opacity.combined(with: .move(edge: .bottom)))
                     }
                     if model.pending > 0 {
                         TypingIndicator().id("pending").transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.Space.l)
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.turns.count)
-                .animation(.easeOut(duration: 0.2), value: model.pending > 0)
+                .motion(Theme.Motion.standard, value: model.turns.count)
+                .motion(Theme.Motion.fade, value: model.pending > 0)
             }
             .overlay {
                 if model.turns.isEmpty { emptyState }
@@ -159,10 +171,10 @@ private struct MeetingLiveView: View {
                 .overlay(alignment: .bottom) { Divider() }
             }
             .onChange(of: model.turns.count) { _, count in
-                withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(count - 1, anchor: .bottom) }
             }
         }
-        .frame(minWidth: 380, minHeight: 300)
+        .frame(minWidth: MeetingLiveWindowController.minSize.width, minHeight: MeetingLiveWindowController.minSize.height)
         .tint(Theme.accent)
         .followsTextSize()
     }
@@ -184,9 +196,9 @@ private struct MeetingHeader: View {
     @ObservedObject var model: MeetingLiveModel
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.Space.m) {
             state
-            Spacer(minLength: 8)
+            Spacer(minLength: Theme.Space.s)
             Toggle(isOn: $model.pinned) { Label("Keep on Top", systemImage: model.pinned ? "pin.fill" : "pin").labelStyle(.iconOnly) }
                 .toggleStyle(.button)
                 .buttonStyle(.bordered)
@@ -201,20 +213,20 @@ private struct MeetingHeader: View {
                     .help("Stop and write the summary")
             }
         }
-        .padding(.leading, 16)
+        .padding(.leading, Theme.Space.l)
         .padding(.trailing, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, Theme.Space.sPlus)
     }
 
     @ViewBuilder
     private var state: some View {
         if let status = model.status {
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.s) {
                 ProgressView().controlSize(.small)
                 Text(status).themeFont(.headline)
             }
         } else if model.recording, let started = model.started {
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Space.sPlus) {
                 RecordingLight()
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Recording").themeFont(.captionStrong).foregroundStyle(Theme.recordingText)
@@ -263,8 +275,8 @@ private struct WarningStrip: View {
             .foregroundStyle(Theme.attentionText)
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.vertical, Theme.Space.s)
             .background(Theme.attention.opacity(0.1))
     }
 }

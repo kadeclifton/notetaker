@@ -4,6 +4,9 @@ import SwiftUI
 import MurmurCore
 import MurmurWidgetViews
 
+// Markdown drawn as SwiftUI views (the Library's meeting notes), and the meeting transcript's
+// pieces shared with the live window: chat bubbles and the typing indicator.
+
 /// Markdown shown as a document: headings, bullets, check boxes, quotes, and meeting transcript lines
 /// as chat bubbles. Bold, italics and links inside the text are rendered too.
 struct MarkdownView: View {
@@ -58,6 +61,8 @@ struct MarkdownView: View {
         return attributed
     }
 
+    /// Inline Markdown (bold, italics, links, `code`) with line breaks kept as written. Every view
+    /// that shows Markdown text goes through this.
     static func inline(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
@@ -89,17 +94,17 @@ struct TranscriptBubble: View {
 
     var body: some View {
         VStack(alignment: isMe ? .trailing : .leading, spacing: 3) {
-            HStack(spacing: 4) {
+            HStack(spacing: Theme.Space.xs) {
                 Text(speaker).fontWeight(.semibold)
                 Text(time).monospacedDigit()
             }
             .themeFont(.caption)
             .foregroundStyle(Theme.secondaryText)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Theme.Space.xsPlus)
             Text(MarkdownView.inline(text))
                 .textSelection(.enabled)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.vertical, Theme.Space.s)
                 .background(bubble.fill(isMe ? AnyShapeStyle(Theme.accent.opacity(0.18)) : AnyShapeStyle(.quinary)))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -143,101 +148,6 @@ struct TypingIndicator: View {
     static func wave(index: Int, time: TimeInterval) -> Double {
         let phase: Double = time * 1.4 - Double(index) * 0.2
         return 0.5 + 0.5 * sin(2 * Double.pi * phase)
-    }
-}
-
-/// A Compose style as a small colored tag.
-struct StyleChip: View {
-    let style: ComposeStyle
-
-    static func color(_ style: ComposeStyle) -> Color {
-        switch style {
-        case .auto: return .gray
-        case .message: return .green
-        case .email: return Theme.accent
-        case .bullets: return .orange
-        case .document: return .indigo
-        case .prompt: return Theme.violet
-        }
-    }
-
-    var body: some View {
-        Text(style.title)
-            .themeFont(.captionStrong)
-            .foregroundStyle(Self.color(style))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(Self.color(style).opacity(0.15)))
-    }
-}
-
-/// The system search field (magnifying glass, clear button), for a sidebar.
-struct SearchField: NSViewRepresentable {
-    @Binding var text: String
-    var prompt = "Search"
-
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
-        field.placeholderString = prompt
-        field.delegate = context.coordinator
-        // The clear button reports through the action, not as a text change.
-        field.target = context.coordinator
-        field.action = #selector(Coordinator.changed(_:))
-        field.sendsSearchStringImmediately = true
-        return field
-    }
-
-    func updateNSView(_ field: NSSearchField, context: Context) {
-        context.coordinator.text = $text
-        if field.stringValue != text { field.stringValue = text }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-
-    @MainActor
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var text: Binding<String>
-
-        init(text: Binding<String>) {
-            self.text = text
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSSearchField else { return }
-            text.wrappedValue = field.stringValue
-        }
-
-        @objc func changed(_ sender: NSSearchField) {
-            text.wrappedValue = sender.stringValue
-        }
-    }
-}
-
-/// A key name drawn like the key: "fn", "esc", "fn⌃".
-struct KeyCap: View {
-    let name: String
-    init(_ name: String) { self.name = name }
-
-    var body: some View {
-        Text(name)
-            .themeFont(.key)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.quaternary))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.tertiary, lineWidth: 0.5))
-    }
-}
-
-/// A rounded card on the window's background, for the meeting summary and similar groups.
-struct Card<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        content
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quinary))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.5))
     }
 }
 #endif

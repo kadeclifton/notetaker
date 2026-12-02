@@ -26,12 +26,12 @@ final class ComposeSession: ObservableObject {
     /// "Written in 8.2 s".
     @Published var timing: String?
 
-    let context: CleanupContext
+    let context: TargetContext
     /// The app to insert into: the one in front when the recording ended.
     let target: NSRunningApplication?
     var entry: LibraryEntry?
 
-    init(context: CleanupContext, target: NSRunningApplication?) {
+    init(context: TargetContext, target: NSRunningApplication?) {
         self.context = context
         self.target = target
     }
@@ -63,7 +63,8 @@ final class ComposeController: NSObject, NSWindowDelegate {
     var onSaved: (() -> Void)?
     /// Short messages for the pill ("Copied").
     var onMessage: ((String) -> Void)?
-    /// "2.1 s transcribe + 9.4 s compose (Ollama qwen3:30b)", for the menu.
+    /// "2.1 s transcribe + 9.4 s compose (Ollama qwen3:30b)", for Settings → Speech ("Last
+    /// dictation") and the diagnostics.
     var onTiming: ((String) -> Void)?
     /// Text that was inserted (with how) or copied (nil), for the Recent list.
     var onDelivered: ((String, TextInserter.Outcome?) -> Void)?
@@ -77,7 +78,7 @@ final class ComposeController: NSObject, NSWindowDelegate {
     var isShowing: Bool { panel?.isVisible ?? false }
 
     func start(samples: [Float], early: Task<IncrementalTranscription?, Never>? = nil, setup: Setup,
-               context: CleanupContext, target: NSRunningApplication?) {
+               context: TargetContext, target: NSRunningApplication?) {
         dismiss()
         let session = ComposeSession(context: context, target: target)
         session.modelName = setup.composer?.name ?? "no model"
@@ -158,7 +159,7 @@ final class ComposeController: NSObject, NSWindowDelegate {
         guard let session, let setup else { return }
         let text = session.output
         guard !text.isEmpty else { return }
-        close(saving: true)
+        dismiss()
         Task { [inserter, weak self] in
             // Hand focus back to the app the text is for, then paste as usual.
             _ = session.target?.activate()
@@ -173,20 +174,16 @@ final class ComposeController: NSObject, NSWindowDelegate {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(session.output, forType: .string)
         onDelivered?(session.output, nil)
-        close(saving: true)
+        dismiss()
         onMessage?("Copied")
     }
 
-    /// Esc, Close, or a new recording: stop writing and put the panel away. Nothing is lost:
-    /// what was said (and anything written) is already in the library.
+    /// Insert, Copy, Esc, Close, or a new recording: stop writing, save, and put the panel away.
+    /// Nothing is lost: what was said (and anything written) is in the library.
     func dismiss() {
-        close(saving: true)
-    }
-
-    private func close(saving: Bool) {
         task?.cancel()
         task = nil
-        if saving, let session { save(session) }
+        if let session { save(session) }
         session = nil
         setup = nil
         panel?.orderOut(nil)
@@ -194,7 +191,7 @@ final class ComposeController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        close(saving: true)
+        dismiss()
     }
 
     // MARK: Library
@@ -239,7 +236,7 @@ final class ComposeController: NSObject, NSWindowDelegate {
             panel.isReleasedWhenClosed = false
             panel.becomesKeyOnlyIfNeeded = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.minSize = NSSize(width: 480, height: 320)
+            panel.minSize = Self.minSize
             panel.delegate = self
             self.panel = panel
         }
@@ -263,18 +260,16 @@ final class ComposeController: NSObject, NSWindowDelegate {
         case .spoken: return "you asked for it"
         case let .app(name): return "for \(name)"
         case .setting: return "your default"
-        case .none: return ""
+        case .fallback: return ""
         }
     }
 
     private static func isCancellation(_ error: Error) -> Bool {
         Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
     }
-}
 
-/// A non-activating panel that can still take the keyboard.
-private final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// The smallest the panel can be made, for the panel and its content alike.
+    static let minSize = CGSize(width: 480, height: 320)
 }
 
 struct ComposeView: View {
@@ -294,7 +289,7 @@ struct ComposeView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 110)
-                    .padding(.top, 4)
+                    .padding(.top, Theme.Space.xs)
                 }
                 .themeFont(.callout)
                 .foregroundStyle(Theme.secondaryText)
@@ -304,7 +299,7 @@ struct ComposeView: View {
         .padding(.horizontal, Theme.Space.xl)
         .padding(.top, Theme.Space.xxxl)
         .padding(.bottom, Theme.Space.l)
-        .frame(minWidth: 480, minHeight: 320)
+        .frame(minWidth: ComposeController.minSize.width, minHeight: ComposeController.minSize.height)
         .background(VisualEffectBackground(material: .popover, cornerRadius: 0).ignoresSafeArea())
         .tint(Theme.accent)
         .followsTextSize()
@@ -321,7 +316,7 @@ struct ComposeView: View {
                 TextEditor(text: $session.text)
                     .themeFont(.reading)
                     .scrollContentBackground(.hidden)
-                    .padding(8)
+                    .padding(Theme.Space.s)
             } else {
                 ScrollView {
                     Text(Self.rendered(shownText, caret: session.phase == .writing))
@@ -335,10 +330,11 @@ struct ComposeView: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.fillCard))
-        // Editing looks like a focused field: the focus ring's color around the card.
+        .cardBackground()
+        // Editing looks like a focused field: the focus ring around the card.
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            .strokeBorder(session.editing ? Theme.focusRing : Theme.stroke, lineWidth: session.editing ? 2 : 0.5))
+            .strokeBorder(Theme.focusRing, lineWidth: 2)
+            .opacity(session.editing ? 1 : 0))
         .motion(Theme.Motion.quick, value: session.editing)
     }
 
@@ -363,7 +359,7 @@ struct ComposeView: View {
             .keyboardShortcut("e", modifiers: .command)
             .help(session.editing ? "Done editing (⌘E)" : "Edit it before it goes in (⌘E)")
             .disabled(session.isBusy)
-            Spacer(minLength: 8)
+            Spacer(minLength: Theme.Space.s)
             if session.entry != nil {
                 Label("In your Library", systemImage: "checkmark.circle")
                     .themeFont(.caption)
@@ -388,8 +384,7 @@ struct ComposeView: View {
     /// Bold, italics and links show as such; line breaks and list markers stay as written. A caret
     /// in Murmur's blue follows the text while it streams in.
     static func rendered(_ text: String, caret: Bool = false) -> AttributedString {
-        var result = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        var result = MarkdownView.inline(text)
         if caret {
             var mark = AttributedString(" ▍")
             mark.foregroundColor = Theme.accent
@@ -404,12 +399,8 @@ private struct ComposeHeader: View {
     @ObservedObject var session: ComposeSession
 
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Theme.gradient)
-                .frame(width: 26, height: 26)
-                .overlay { Image(systemName: "sparkles").themeFont(.headline).foregroundStyle(.white) }
-                .accessibilityHidden(true)
+        HStack(spacing: Theme.Space.sPlus) {
+            IconTile(symbol: "sparkles", fill: AnyShapeStyle(Theme.gradient), size: 26)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Compose").themeFont(.headline)
                 if !session.styleNote.isEmpty {
@@ -417,7 +408,7 @@ private struct ComposeHeader: View {
                         .captionStyle()
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Theme.Space.s)
             progress.themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(1)
         }
     }
@@ -426,9 +417,9 @@ private struct ComposeHeader: View {
     private var progress: some View {
         switch session.phase {
         case .transcribing:
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Transcribing…") }
+            HStack(spacing: Theme.Space.xsPlus) { ProgressView().controlSize(.small); Text("Transcribing…") }
         case .writing:
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Writing with \(session.modelName)…") }
+            HStack(spacing: Theme.Space.xsPlus) { ProgressView().controlSize(.small); Text("Writing with \(session.modelName)…") }
         case .done:
             Text([session.timing, session.modelName].compactMap { $0 }.joined(separator: " · "))
         case .failed:
@@ -437,7 +428,7 @@ private struct ComposeHeader: View {
     }
 }
 
-/// One chip a style; the chosen one filled with the accent. Picking another writes it again that
+/// One chip per style; the chosen one filled with the accent. Picking another writes it again that
 /// way. In a narrow window the row scrolls sideways rather than squeezing the chips.
 private struct StylePicker: View {
     @ObservedObject var session: ComposeSession
@@ -453,7 +444,7 @@ private struct StylePicker: View {
     }
 
     private var chips: some View {
-        HStack(spacing: Theme.Space.xs + 2) {
+        HStack(spacing: Theme.Space.xsPlus) {
             ForEach(ComposeStyle.allCases, id: \.self) { style in
                 Button(style.title) { restyle(style) }
                     .buttonStyle(ChipButtonStyle(chosen: style == session.style))
@@ -463,27 +454,6 @@ private struct StylePicker: View {
             }
         }
         .fixedSize()
-    }
-}
-#endif
-
-#if os(macOS)
-/// The title of an app's focused window, through Accessibility. Tells Gmail from ChatGPT when both
-/// are "Google Chrome".
-enum FocusedWindow {
-    static func title(of app: NSRunningApplication?) -> String? {
-        guard let pid = app?.processIdentifier, Permissions.accessibility else { return nil }
-        let element = AXUIElementCreateApplication(pid)
-        // A hung app must not hold up the recording.
-        AXUIElementSetMessagingTimeout(element, 0.25)
-        var window: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
-        var title: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success else {
-            return nil
-        }
-        return (title as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 #endif

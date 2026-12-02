@@ -29,8 +29,7 @@ final class SetupWindowController {
             window.center()
             self.window = window
         }
-        // Murmur has no Dock icon; bring the window forward explicitly.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -152,7 +151,6 @@ struct SetupActions {
         NSWorkspace.shared.open(URL(string: "https://brew.sh")!)
     }
 
-    func recheck() { controller.reloadConfig() }
     func download(_ option: WhisperModelOption) { controller.selectWhisperModel(option) }
     func cancelDownload() { controller.downloader.cancel() }
 
@@ -242,7 +240,7 @@ struct SetupView: View {
                         : "Click in the box, hold \(model.hotkey), say a few words and let go. They should appear here.") {
                     EmptyView()
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
                     TextField("Your words appear here", text: $model.tryText, axis: .vertical)
                         .lineLimit(2...4)
                         .textFieldStyle(.roundedBorder)
@@ -263,13 +261,13 @@ struct SetupView: View {
             }
 
             Divider()
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text("Optional: a local model for ⌃ cleanup and ⌃⌥ compose").themeFont(.headline)
                 Text("Cleanup: \(model.cleanup) · Compose: \(model.compose)").captionStyle()
                 if let local = model.localLLM {
                     Text("Found \(local)").captionStyle()
                 } else {
-                    Text(Self.markdown(Self.ollamaAdvice(composeModel: LocalLLM.suggestedComposeModel())))
+                    Text(MarkdownView.inline(Self.ollamaAdvice(composeModel: LocalLLM.suggestedComposeModel())))
                         .captionStyle()
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -307,24 +305,24 @@ struct SetupView: View {
         let progress = model.progress
         return HStack(alignment: .center, spacing: Theme.Space.l) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(model.ready ? "Murmur is ready" : "Welcome to Murmur").themeFont(.title)
                 Text("Hold \(model.hotkey), talk, let go: your words appear wherever you're typing.")
                     .themeFont(.callout).foregroundStyle(Theme.secondaryText)
-                HStack(spacing: 8) {
+                HStack(spacing: Theme.Space.s) {
                     ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
                         .progressViewStyle(.linear)
                         .frame(maxWidth: 220)
                     Text("\(progress.done) of \(progress.total) done").captionStyle().monospacedDigit()
                 }
-                .padding(.top, 2)
+                .padding(.top, Theme.Space.xxs)
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, Theme.Space.xs)
     }
 
-    @ViewBuilder
     /// The choice of model sits inside its step's card, so it reads as part of that step.
+    @ViewBuilder
     private var modelStep: some View {
         stepCard(done: model.modelInstalled && !downloader.isDownloading, title: "Download a speech model",
                  detail: model.modelInstalled
@@ -386,38 +384,34 @@ struct SetupView: View {
             + " for compose. On an 8 GB Mac, use qwen3:4b for both."
     }
 
-    /// Text with `code` set in the monospaced font, for commands.
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
-
-    /// A step as a card; `extra` shows inside it whether or not the step is done.
+    /// A step as a card; `extra` shows inside it whether or not the step is done. A step still to
+    /// do is tinted with the accent.
     private func stepCard<Buttons: View, Extra: View>(done: Bool, title: String, detail: String,
                                                       @ViewBuilder buttons: () -> Buttons,
                                                       @ViewBuilder extra: () -> Extra) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Theme.Space.sPlus) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(done ? Theme.ready : Theme.accent)
                 .themeFont(.section)
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityLabel(done ? "Done" : "Not done yet")
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(title).themeFont(.headline)
-                Text(Self.markdown(detail)).captionStyle().fixedSize(horizontal: false, vertical: true)
+                // Commands in the text are `code`, set in the monospaced font.
+                Text(MarkdownView.inline(detail)).captionStyle().fixedSize(horizontal: false, vertical: true)
                 if !done {
-                    HStack { buttons() }.controlSize(.small).padding(.top, 2)
+                    HStack { buttons() }.controlSize(.small).padding(.top, Theme.Space.xxs)
                 }
                 extra()
             }
             Spacer(minLength: 0)
         }
         .padding(Theme.Space.m)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            .fill(done ? Color.primary.opacity(0.03) : Theme.accent.opacity(0.07)))
-        .animation(.easeOut(duration: 0.2), value: done)
+        .cardBackground(done ? Theme.fillCard : Theme.accent.opacity(0.07))
+        .motion(Theme.Motion.fade, value: done)
     }
 }
+
 /// One speech model to choose: a radio mark, its name, what it's like and its size. Drawn here
 /// rather than with the system radio group, whose unselected buttons read as disabled on macOS 26.
 private struct ModelChoiceRow: View {

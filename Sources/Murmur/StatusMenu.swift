@@ -146,32 +146,33 @@ final class StatusMenu: NSObject {
     // MARK: Panel
 
     private func makeState() -> MenuState {
-        let c = controller
         var state = MenuState()
         (state.status, state.statusColor) = headerStatus
-        state.live = c.isRecording || c.meeting != nil
-        state.working = c.isWorking && !c.isRecording
-        if c.needsSetup {
+        state.live = controller.isRecording || controller.meeting != nil
+        state.working = controller.isWorking && !controller.isRecording
+        if controller.needsSetup {
             state.fix = .setup
-        } else if let problem = c.problems.first {
+        } else if let problem = controller.problems.first {
             state.fix = .problem(problem)
         }
-        state.enabled = c.enabled
-        state.hotkey = c.hotkeyDescription
-        state.hints = c.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) }
-        if let status = c.meetingStatus {
+        state.dictationEnabled = controller.enabled
+        state.hotkey = controller.hotkeyDescription
+        state.hints = controller.modeHints.map { MenuState.Hint(keys: $0.keys, action: $0.action) }
+        if let status = controller.meetingStatus {
             state.meeting = .busy(status)
-        } else if let meeting = c.meeting {
+        } else if let meeting = controller.meeting {
             state.meeting = .recording(since: meeting.startedAt, warning: meeting.warnings.last)
         }
-        state.meetingShortcut = c.meetingShortcutName
-        let today = c.stats.summary(lastDays: 1)
+        state.meetingShortcut = controller.meetingShortcutName
+        let today = controller.stats.summary(lastDays: 1)
         state.wordsToday = today.words
         state.minutesSavedToday = Int(today.minutesSaved.rounded())
-        state.week = WidgetSnapshot.make(stats: c.stats, lastMeeting: nil, meetingStarted: nil, hotkey: "").week.map(\.words)
-        state.recent = c.recent.items.map { MenuState.Recent(id: $0.id, text: $0.preview, date: $0.date, composed: $0.mode == .compose) }
-        state.canUndo = c.canUndoLastDictation
-        switch c.updater.state {
+        state.week = controller.stats.wordsPerDay(last: 7)
+        state.recent = controller.recent.items.map {
+            MenuState.Recent(id: $0.id, text: $0.preview, date: $0.date, composed: $0.mode == .compose)
+        }
+        state.canUndo = controller.canUndoLastDictation
+        switch controller.updater.state {
         case let .downloading(release): state.update = .downloading(tag: release.tag)
         case let .ready(release, _): state.update = .available(tag: release.tag, highlights: release.highlights, downloaded: true)
         case let .available(release): state.update = .available(tag: release.tag, highlights: release.highlights, downloaded: false)
@@ -186,7 +187,7 @@ final class StatusMenu: NSObject {
         if !controller.problems.isEmpty { return ("Needs Attention", Theme.attention) }
         if controller.meeting != nil { return ("Recording", Theme.recording) }
         if controller.isRecording { return ("Listening", Theme.recording) }
-        if !controller.enabled { return ("Off", .gray) }
+        if !controller.enabled { return ("Off", Theme.inactive) }
         if controller.isWorking { return ("Working", Theme.accent) }
         return ("Ready", Theme.ready)
     }
@@ -216,7 +217,6 @@ final class StatusMenu: NSObject {
             self?.controller.copyRecent(id)
         }
         actions.undo = run { $0.undoLastDictation() }
-        actions.clearRecent = run { $0.controller.clearRecent() }
         actions.showLibrary = run { $0.controller.showLibrary() }
         actions.showSettings = run { $0.controller.showSettings() }
         actions.quit = run { $0.quit() }
@@ -227,7 +227,7 @@ final class StatusMenu: NSObject {
         return actions
     }
 
-    /// A menu at the pointer, over the panel; choosing an item closes the panel (see `item`).
+    /// A menu at the pointer, over the panel; each item's action closes the panel first.
     /// Opened from the keyboard, it appears over the panel's footer instead, wherever the pointer is.
     private func popUp(_ menu: NSMenu?) {
         guard let menu else { return }
@@ -295,10 +295,9 @@ final class StatusMenu: NSObject {
         return item
     }
 
-    private func info(_ title: String, symbol: String? = nil) -> NSMenuItem {
+    private func info(_ title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        item.image = symbol.flatMap(Self.icon)
         if title.count > 90 {
             item.toolTip = title
             item.title = String(title.prefix(87)) + "…"
@@ -322,7 +321,7 @@ final class StatusMenu: NSObject {
     }
 
     /// One click, no questions, unless a meeting is recording: it would be saved without its summary.
-    @objc private func restartToUpdate() {
+    private func restartToUpdate() {
         guard let release = controller.updater.available else { return }
         if controller.meeting != nil {
             let alert = NSAlert()
@@ -330,7 +329,7 @@ final class StatusMenu: NSObject {
             alert.informativeText = "The meeting being recorded is saved first, without its summary."
             alert.addButton(withTitle: "Restart to Update")
             alert.addButton(withTitle: "Later")
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.bringToFront()
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         controller.updater.install(release)
@@ -347,7 +346,7 @@ final class StatusMenu: NSObject {
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         controller.addVocabulary(field.stringValue)
     }
@@ -370,7 +369,7 @@ final class StatusMenu: NSObject {
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = heard
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         controller.addCorrection(heard: heard.stringValue, write: write.stringValue)
     }
@@ -399,7 +398,7 @@ final class StatusMenu: NSObject {
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = say
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if let problem = controller.addSnippet(Snippet(say: say.stringValue, insert: text.stringValue)) {
             showAlert(problem)
@@ -423,8 +422,8 @@ final class StatusMenu: NSObject {
     }
 
     @objc private func undoLastDictation() {
-        let message = controller.undoLastDictation()
-        if message != "Undone" { showAlert(message + ".") }
+        let result = controller.undoLastDictation()
+        if result != .undone { showAlert(result.message + ".") }
     }
 
     @objc private func showLibrary() {
@@ -441,7 +440,7 @@ final class StatusMenu: NSObject {
         let alert = NSAlert()
         alert.messageText = "Murmur"
         alert.informativeText = text
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         alert.runModal()
     }
 }

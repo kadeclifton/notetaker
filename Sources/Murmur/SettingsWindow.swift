@@ -4,6 +4,10 @@ import SwiftUI
 import MurmurCore
 import MurmurWidgetViews
 
+// The Settings window: its controller and model, the sidebar of pages, and the pieces the pages
+// share. Each page lives in its own file: SettingsGeneral, SettingsSpeech, SettingsWriting,
+// SettingsSnippets, SettingsMeetings and SettingsAbout.
+
 /// The settings people change most, without editing the settings file.
 @MainActor
 final class SettingsWindowController {
@@ -22,8 +26,8 @@ final class SettingsWindowController {
         if let tab { model.tab = tab }
         model.refresh()
         if window == nil {
-            // A plain titled window hosting a plain HStack: in 0.2.5 a NavigationSplitView with the
-            // title and toolbar bridged into this window drew nothing at all.
+            // A plain titled window hosting a plain HStack: a NavigationSplitView with its title and
+            // toolbar bridged into an AppKit window can draw nothing at all.
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
@@ -35,18 +39,19 @@ final class SettingsWindowController {
             if window.frame.origin == .zero { window.center() }
             self.window = window
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.model.cancelHotkeyRecording() }
+                MainActor.assumeIsolated { self?.model.cancelShortcutCapture() }
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
         // The sidebar's search field would otherwise take focus by itself and look active.
         window?.makeFirstResponder(nil)
     }
 
-    /// Something changed (settings reloaded, a download finished): redraw if open.
+    /// Something changed (settings reloaded, a download finished): redraw if open, or minimized
+    /// (so it is current when it comes back).
     func refresh() {
-        guard window?.isVisible == true else { return }
+        guard let window, window.isVisible || window.isMiniaturized else { return }
         model.refresh()
     }
 }
@@ -133,31 +138,23 @@ enum SettingsTab: String, CaseIterable {
     }
 }
 
-/// A page's icon: a white symbol on a colored rounded square.
+/// A page's icon: a white symbol on a colored rounded square, with a soft shadow under it.
 struct SettingsIcon: View {
     let tab: SettingsTab
     var size: CGFloat = 20
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-            .fill(tab.color.gradient)
-            .frame(width: size, height: size)
-            .overlay {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: size * 0.55, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+        IconTile(symbol: tab.symbol, color: tab.color, size: size)
             .shadow(color: .black.opacity(0.12), radius: size * 0.04, y: size * 0.03)
-            .accessibilityHidden(true)
     }
 }
 
 /// The top of each page: its icon, name and what it is for, as in System Settings.
-private struct PageHeader: View {
+struct PageHeader: View {
     let tab: SettingsTab
 
     var body: some View {
-        VStack(spacing: Theme.Space.xs + 2) {
+        VStack(spacing: Theme.Space.xsPlus) {
             // The same size on every page, so nothing below jumps when you switch.
             if tab == .about {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44).padding(-2)
@@ -190,12 +187,13 @@ final class SettingsModel: ObservableObject {
     /// What the settings file had when `snippets` was last loaded.
     private var loadedSnippets: [Snippet] = []
     var snippetsChanged: Bool { snippets.map(\.snippet) != loadedSnippets }
-    /// Which key Settings is listening for, if any: the hotkey or one of the two shortcuts.
+    /// The hotkey or one of the two shortcuts, for the key Settings is waiting for.
     enum ShortcutTarget: Equatable { case hotkey, pasteLast, meeting }
-    @Published private(set) var recording: ShortcutTarget?
-    var recordingHotkey: Bool { recording == .hotkey }
+    /// Which key Settings is waiting for you to press, if any.
+    @Published private(set) var listeningFor: ShortcutTarget?
+    var listeningForHotkey: Bool { listeningFor == .hotkey }
     @Published private(set) var hotkeyMessage: String?
-    /// What to say under a shortcut while it is recorded, or why a key cannot be used.
+    /// What to say under a shortcut while Settings waits for it, or why a key cannot be used.
     @Published private(set) var shortcutMessage: String?
     private var monitor: Any?
     private var pendingModifier: UInt16?
@@ -212,6 +210,15 @@ final class SettingsModel: ObservableObject {
             snippets = loadedSnippets.map(SnippetDraft.init)
         }
         revision += 1
+    }
+
+    /// A switch for a true/false key in the settings file: it shows the loaded value, and
+    /// flipping it writes the file, which reloads the settings.
+    func fileSetting(_ section: String, _ key: String, _ value: KeyPath<Config, Bool>) -> Binding<Bool> {
+        let controller = self.controller
+        return Binding(get: { controller.config[keyPath: value] }, set: { on in
+            controller.editSettings(section, key, json: on ? "true" : "false") { $0[keyPath: value] == on }
+        })
     }
 
     // MARK: Snippets
@@ -236,14 +243,10 @@ final class SettingsModel: ObservableObject {
 
     // MARK: Hotkey and shortcut pickers
 
-    func startHotkeyRecording() {
-        startRecording(.hotkey)
-    }
-
     /// Listens for the next key: every key goes to the picker, not the window, until one is chosen or Esc.
-    func startRecording(_ target: ShortcutTarget) {
-        if recording != nil { cancelHotkeyRecording() }
-        recording = target
+    func startShortcutCapture(_ target: ShortcutTarget) {
+        if listeningFor != nil { cancelShortcutCapture() }
+        listeningFor = target
         pendingModifier = nil
         sawKeyWithModifier = false
         if target == .hotkey {
@@ -263,9 +266,10 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    func cancelHotkeyRecording() {
-        guard let target = recording else { return }
-        finishRecording()
+    /// Stops waiting for a key, for the hotkey or a shortcut alike, and keeps what was set.
+    func cancelShortcutCapture() {
+        guard let target = listeningFor else { return }
+        finishShortcutCapture()
         hotkeyMessage = nil
         shortcutMessage = nil
         if target == .hotkey { controller.resumeHotkey() } else { controller.resumeShortcuts() }
@@ -273,7 +277,7 @@ final class SettingsModel: ObservableObject {
 
     /// Turns a shortcut off.
     func clearShortcut(_ target: ShortcutTarget) {
-        if recording != nil { cancelHotkeyRecording() }
+        if listeningFor != nil { cancelShortcutCapture() }
         switch target {
         case .pasteLast: controller.setPasteLastShortcut("")
         case .meeting: controller.setMeetingShortcut("")
@@ -282,19 +286,19 @@ final class SettingsModel: ObservableObject {
         refresh()
     }
 
-    private func finishRecording() {
+    private func finishShortcutCapture() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        recording = nil
+        listeningFor = nil
     }
 
     /// The hotkey: a modifier pressed and released alone picks that modifier; any key picks a
     /// shortcut. The other shortcuts need ⌃, ⌥ or ⌘ with a key.
     private func handle(type: NSEvent.EventType, keyCode: UInt16, flags: UInt64) {
-        guard let target = recording else { return }
+        guard let target = listeningFor else { return }
         if type == .keyDown {
             if keyCode == 53 {
-                cancelHotkeyRecording()
+                cancelShortcutCapture()
                 return
             }
             pendingModifier = nil
@@ -327,8 +331,8 @@ final class SettingsModel: ObservableObject {
     }
 
     private func choose(_ name: String) {
-        guard let target = recording else { return }
-        finishRecording()
+        guard let target = listeningFor else { return }
+        finishShortcutCapture()
         hotkeyMessage = nil
         shortcutMessage = nil
         switch target {
@@ -354,9 +358,9 @@ private struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 SearchField(text: $query, prompt: "Search")
-                    .padding(.horizontal, 10)
-                    .padding(.top, 10)
-                    .padding(.bottom, 4)
+                    .padding(.horizontal, Theme.Space.sPlus)
+                    .padding(.top, Theme.Space.sPlus)
+                    .padding(.bottom, Theme.Space.xs)
                 List(selection: Binding(get: { model.tab }, set: { if let tab = $0 { model.tab = tab } })) {
                     ForEach(matches, id: \.self) { tab in
                         Label { Text(tab.rawValue) } icon: { SettingsIcon(tab: tab) }
@@ -365,7 +369,8 @@ private struct SettingsView: View {
                 }
                 .listStyle(.sidebar)
                 .overlay {
-                    if matches.isEmpty { Text("No Results").foregroundStyle(Theme.secondaryText) }
+                    // The same "no results" as the Library's searches.
+                    if matches.isEmpty { ContentUnavailableView.search(text: query) }
                 }
             }
             .frame(width: 210)
@@ -395,325 +400,27 @@ private struct SettingsView: View {
     }
 }
 
-// MARK: - Tabs
-
-private struct GeneralTab: View {
-    @ObservedObject var model: SettingsModel
-    @AppStorage(TextSize.defaultsKey) private var textSize = TextSize.standard.rawValue
-    private var c: DictationController { model.controller }
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .general) }
-            Section {
-                LabeledContent("Hotkey") {
-                    HStack {
-                        Text(model.recordingHotkey ? "Press a key…" : c.hotkeyDescription)
-                            .themeFont(.keyLarge)
-                            .padding(.horizontal, 10).padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: 6)
-                                .fill(model.recordingHotkey ? Theme.accent.opacity(0.28) : Theme.fillHover))
-                        if model.recordingHotkey {
-                            Button { model.cancelHotkeyRecording() } label: { Text("Cancel").themeFont(.body) }
-                        } else {
-                            Button { model.startHotkeyRecording() } label: { Text("Change…").themeFont(.body) }
-                            if c.hotkeySetting != "fn" { Button { c.setHotkey("fn") } label: { Text("Use fn").themeFont(.body) } }
-                        }
-                    }
-                }
-                if let message = model.hotkeyMessage {
-                    Text(message).captionStyle()
-                } else {
-                    Text(c.hasModes
-                         ? "Hold to talk, double-tap for hands-free. Add ⌃ to clean up, ⌃⌥ to compose."
-                         : "A shortcut hotkey dictates only; pick a single modifier like fn or right ⌥ to get clean-up and compose too.")
-                        .captionStyle()
-                }
-                if c.hasModes {
-                    Toggle("Clean up plain \(c.hotkeyDescription) too", isOn: Binding(
-                        get: { c.plainMode == .clean },
-                        set: { c.setPlainMode($0 ? .clean : .dictate) }))
-                        .disabled(![.dictate, .clean].contains(c.plainMode))
-                }
-            }
-            Section {
-                ShortcutField(title: "Paste last again", name: c.pasteLastShortcutName, target: .pasteLast, model: model,
-                              note: "Types your last dictation again, wherever you are.")
-            }
-            StatsSection(controller: c)
-            Section {
-                Picker("Text size", selection: $textSize) {
-                    ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                Text("Makes the text larger everywhere in Murmur: its windows, the menu bar panel, the pill and the call banner. Changes at once.")
-                    .captionStyle()
-            }
-            Section {
-                Toggle("Dictation on", isOn: Binding(get: { c.enabled }, set: { c.enabled = $0 }))
-                Toggle("Launch at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { on in _ = try? LoginItem.set(on) }))
-                if LoginItem.needsApproval {
-                    InlineMessage(kind: .warning, text: "Approve Murmur in System Settings → General → Login Items.")
-                }
-                Toggle("Sounds", isOn: Binding(get: { c.config.feedback.sounds }, set: { on in
-                    c.editSettings("feedback", "sounds", json: on ? "true" : "false") { $0.feedback.sounds == on }
-                }))
-                Toggle("Show the pill while recording", isOn: Binding(get: { c.config.feedback.pill }, set: { on in
-                    c.editSettings("feedback", "pill", json: on ? "true" : "false") { $0.feedback.pill == on }
-                }))
-                Picker("Pill position", selection: Binding(get: { c.pillPosition }, set: { c.pillPosition = $0 })) {
-                    ForEach(PillPosition.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .disabled(!c.config.feedback.pill)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct SpeechTab: View {
-    @ObservedObject var model: SettingsModel
-    @State private var newWord = ""
-    @State private var newHeard = ""
-    @State private var newWrite = ""
-    private var c: DictationController { model.controller }
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .speech) }
-            Section {
-                Picker("Microphone", selection: Binding(get: { c.microphoneUID ?? "" }, set: { c.setMicrophone($0.isEmpty ? nil : $0) })) {
-                    Text("System Default" + (c.defaultMicrophoneName.map { " (\($0))" } ?? "")).tag("")
-                    ForEach(c.microphones, id: \.uid) { Text($0.name).tag($0.uid) }
-                }
-                Picker("Speech recognition", selection: Binding(get: { c.speechEngine }, set: { c.setSpeechEngine($0) })) {
-                    Text("Automatic").tag(TranscriptionEngine.auto)
-                    Text("Whisper on this Mac").tag(TranscriptionEngine.local)
-                    if SystemSpeech.isAvailable || c.speechEngine == .apple {
-                        Text("Apple, built into macOS").tag(TranscriptionEngine.apple)
-                    }
-                    if c.speechEngine == .groq { Text("Groq").tag(TranscriptionEngine.groq) }
-                    if c.speechEngine == .openai { Text("OpenAI").tag(TranscriptionEngine.openai) }
-                }
-                Text(Self.engineNote(c.speechEngine, appleAvailable: SystemSpeech.isAvailable))
-                    .captionStyle()
-                Picker("Language", selection: Binding(get: { c.speechLanguage }, set: { c.setSpeechLanguage($0) })) {
-                    if !SpeechLanguage.choices.contains(where: { $0.code == c.speechLanguage }) {
-                        Text(c.speechLanguage).tag(c.speechLanguage)
-                    }
-                    ForEach(SpeechLanguage.choices) { Text($0.name).tag($0.code) }
-                }
-                if SpeechLanguage.needsMultilingualModel(c.speechLanguage), c.usesLocalWhisper {
-                    Text("Fastest and Balanced understand English only, so other languages use Most accurate.")
-                        .captionStyle()
-                }
-                if c.usesLocalWhisper {
-                    Picker("Speech model", selection: Binding(
-                        get: { c.currentWhisperModel?.id ?? "" },
-                        set: { id in if let option = WhisperModelOption.catalog.first(where: { $0.id == id }) { c.selectWhisperModel(option) } })) {
-                        if c.currentWhisperModel == nil { Text("Custom").tag("") }
-                        ForEach(WhisperModelOption.catalog, id: \.id) { option in
-                            let installed = FileManager.default.fileExists(atPath: option.localURL().path)
-                            Text(option.title + (installed ? "" : " · \(option.megabytes) MB download")).tag(option.id)
-                        }
-                    }
-                    .disabled(c.downloader.isDownloading)
-                    if case let .downloading(option, progress) = c.downloader.state {
-                        ProgressView("Downloading \(option.title)…", value: progress)
-                    }
-                    NeuralEngineRow(controller: c, installer: c.coreML)
-                    if c.keepsSpeechModelLoaded {
-                        Picker("Free memory when idle", selection: Binding(get: { c.unloadAfterMinutes },
-                                                                            set: { c.setUnloadAfterMinutes($0) })) {
-                            if !Self.unloadChoices.contains(c.unloadAfterMinutes) {
-                                Text("After \(Self.minutes(c.unloadAfterMinutes)) minutes").tag(c.unloadAfterMinutes)
-                            }
-                            Text("After 5 minutes").tag(5.0)
-                            Text("After 15 minutes").tag(15.0)
-                            Text("After 30 minutes").tag(30.0)
-                            Text("Never").tag(0.0)
-                        }
-                        Text(c.unloadAfterMinutes > 0
-                             ? "The speech model uses memory while loaded. It loads again when you press \(c.hotkeyDescription), so the first dictation after a break is about a second slower."
-                             : "The speech model stays loaded while Murmur runs: every dictation starts instantly, and it keeps using memory.")
-                            .captionStyle()
-                    }
-                }
-                LabeledContent("Transcription", value: c.transcriberName)
-                if let timing = c.lastTiming { LabeledContent("Last dictation", value: timing) }
-            }
-            Section("Vocabulary") {
-                Text("Names and jargon Whisper keeps getting wrong, spelled the way they should appear.")
-                    .captionStyle()
-                HStack {
-                    TextField("Add a word", text: $newWord).onSubmit(add)
-                    Button("Add", action: add).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                if c.vocabulary.isEmpty {
-                    InlineEmptyState(symbol: "character.book.closed", text: "No words yet. Add a name or term above, spelled the way it should appear.")
-                }
-                ForEach(c.vocabulary, id: \.self) { word in
-                    HStack {
-                        Text(word)
-                        Spacer()
-                        Button { c.removeVocabulary(word) } label: { Image(systemName: "minus.circle") }
-                            .accessibilityLabel("Remove \(word)")
-                            .buttonStyle(.borderless)
-                    }
-                }
-            }
-            Section("Corrections") {
-                Text("Words it keeps getting wrong, fixed in every dictation and meeting: \u{201C}cloud code\u{201D} → \u{201C}Claude Code\u{201D}.")
-                    .captionStyle()
-                HStack {
-                    TextField("It writes", text: $newHeard).accessibilityLabel("What it writes")
-                    Image(systemName: "arrow.right").foregroundStyle(Theme.secondaryText).accessibilityHidden(true)
-                    TextField("Should be", text: $newWrite).accessibilityLabel("What it should be").onSubmit(addCorrection)
-                    Button("Add", action: addCorrection)
-                        .disabled(newHeard.trimmingCharacters(in: .whitespaces).isEmpty || newWrite.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                if c.corrections.isEmpty {
-                    InlineEmptyState(symbol: "character.cursor.ibeam", text: "No corrections yet. Add what it writes and what it should be.")
-                }
-                ForEach(c.corrections, id: \.self) { correction in
-                    HStack {
-                        Text(correction.heard).foregroundStyle(Theme.secondaryText)
-                        Image(systemName: "arrow.right").foregroundStyle(Theme.secondaryText).accessibilityHidden(true)
-                        Text(correction.write)
-                        Spacer()
-                        Button { c.removeCorrection(correction) } label: { Image(systemName: "minus.circle") }
-                            .accessibilityLabel("Remove correction \(correction.heard)")
-                            .buttonStyle(.borderless)
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private static let unloadChoices: [Double] = [5, 15, 30, 0]
-
-    private static func minutes(_ value: Double) -> String {
-        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
-    }
-
-    private func add() {
-        c.addVocabulary(newWord)
-        newWord = ""
-    }
-
-    private func addCorrection() {
-        c.addCorrection(heard: newHeard, write: newWrite)
-        newHeard = ""
-        newWrite = ""
-    }
-
-    static func engineNote(_ engine: TranscriptionEngine, appleAvailable: Bool) -> String {
-        switch engine {
-        case .auto: return "Groq or OpenAI if you added an API key, otherwise Whisper on this Mac."
-        case .local: return "Whisper runs on this Mac with the speech model below. Best with names and vocabulary."
-        case .apple:
-            return appleAvailable
-                ? "Built into macOS: no model to download, light on battery, no memory used while idle, and your words show as you talk. Vocabulary is Whisper's; corrections work with both."
-                : "Needs macOS 26 or later. Pick Whisper on this Mac."
-        case .groq, .openai: return "Sent to \(engine == .groq ? "Groq" : "OpenAI") with your API key."
-        }
-    }
-}
-
-/// Words dictated and typing time saved, counted on this Mac only.
-private struct StatsSection: View {
-    let controller: DictationController
-    @State private var confirmReset = false
-
-    var body: some View {
-        let today = controller.stats.summary(lastDays: 1)
-        let week = controller.stats.summary(lastDays: 7)
-        let quarter = controller.stats.summary(lastDays: UsageStats.keepDays)
-        let days = WidgetSnapshot.make(stats: controller.stats, lastMeeting: nil, meetingStarted: nil, hotkey: "").week.map(\.words)
-        Section("Your dictation") {
-            // Wide: the three numbers and the week; narrower: the numbers; narrowest: one under another.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .bottom, spacing: Theme.Space.m) {
-                    tiles(today: today, week: week, quarter: quarter)
-                    Spacer(minLength: Theme.Space.xs)
-                    if days.contains(where: { $0 > 0 }) { WeekBars(week: days, height: 40) }
-                }
-                HStack(alignment: .bottom, spacing: Theme.Space.m) {
-                    tiles(today: today, week: week, quarter: quarter)
-                    Spacer(minLength: 0)
-                }
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    tiles(today: today, week: week, quarter: quarter)
-                }
-            }
-            .padding(.vertical, Theme.Space.xs)
-            HStack {
-                Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute, on this Mac only.")
-                    .captionStyle()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Reset") { confirmReset = true }.controlSize(.small).fixedSize()
-            }
-        }
-        .confirmationDialog("Reset your dictation stats?", isPresented: $confirmReset) {
-            Button("Reset", role: .destructive) { controller.resetStats() }
-        }
-    }
-
-    @ViewBuilder
-    private func tiles(today: UsageStats.Summary, week: UsageStats.Summary, quarter: UsageStats.Summary) -> some View {
-        StatTile(value: today.words.formatted(), label: "words today")
-        StatTile(value: week.words.formatted(), label: "this week")
-        StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
-    }
-
-    /// "45 min", "3 h 20 min".
-    static func saved(_ minutes: Double) -> String {
-        let total = Int(minutes.rounded())
-        return total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min"
-    }
-}
-
-private struct StatTile: View {
-    let value: String
-    let label: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value)
-                .themeFont(.display)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(label).captionStyle()
-        }
-        .frame(minWidth: 84, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
+// MARK: - Pieces several pages use
 
 /// A shortcut you set by pressing it: its keys, Change and Turn Off.
-private struct ShortcutField: View {
+struct ShortcutField: View {
     let title: String
     let name: String?
     let target: SettingsModel.ShortcutTarget
     @ObservedObject var model: SettingsModel
     let note: String
 
-    private var listening: Bool { model.recording == target }
+    private var listening: Bool { model.listeningFor == target }
 
     var body: some View {
         LabeledContent(title) {
             HStack {
-                Text(listening ? "Press keys…" : (name ?? "Off"))
-                    .themeFont(.keyLarge)
+                KeyCap(listening ? "Press keys…" : (name ?? "Off"), size: .large, highlighted: listening)
                     .foregroundStyle(name == nil && !listening ? Theme.secondaryText : Color.primary)
-                    .padding(.horizontal, 10).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(listening ? Theme.accent.opacity(0.28) : Theme.fillHover))
                 if listening {
-                    Button { model.cancelHotkeyRecording() } label: { Text("Cancel").themeFont(.body) }
+                    Button { model.cancelShortcutCapture() } label: { Text("Cancel").themeFont(.body) }
                 } else {
-                    Button { model.startRecording(target) } label: { Text("Change…").themeFont(.body) }
+                    Button { model.startShortcutCapture(target) } label: { Text("Change…").themeFont(.body) }
                     if name != nil { Button { model.clearShortcut(target) } label: { Text("Turn Off").themeFont(.body) } }
                 }
             }
@@ -724,309 +431,16 @@ private struct ShortcutField: View {
     }
 }
 
-/// Cleanup (hotkey + ⌃) and Compose (hotkey + ⌃⌥): which models, and how long they stay loaded.
-private struct WritingTab: View {
-    @ObservedObject var model: SettingsModel
-    private var c: DictationController { model.controller }
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .writing) }
-            Section("Clean up") {
-                LabeledContent("Model", value: c.cleanerName)
-                if c.hasModes {
-                    Toggle("Clean up plain \(c.hotkeyDescription) too", isOn: Binding(
-                        get: { c.plainMode == .clean },
-                        set: { c.setPlainMode($0 ? .clean : .dictate) }))
-                        .disabled(![.dictate, .clean].contains(c.plainMode))
-                }
-                if let ollama = c.cleanupOllamaModel {
-                    Picker("Keep \(ollama) loaded", selection: Binding(get: { c.keepAlive }, set: { c.keepAlive = $0 })) {
-                        ForEach(KeepAlive.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                }
-            }
-            Section("Compose") {
-                LabeledContent("Model", value: c.composerName)
-                let choices = c.composeModelChoices
-                if !choices.isEmpty {
-                    Picker("Compose model", selection: Binding(get: { c.composeModelSetting }, set: { c.setComposeModel($0) })) {
-                        Text("Automatic" + (c.automaticComposeModel.map { " (\($0))" } ?? "")).tag("")
-                        ForEach(choices, id: \.self) { name in
-                            Text(name + (c.composeModelSize(name).map { " · \($0)" } ?? "")).tag(name)
-                        }
-                    }
-                    Text("Automatic picks the best one that fits this Mac. Pick a smaller one if writing feels slow.")
-                        .captionStyle()
-                }
-                if let suggestion = c.composeSuggestion {
-                    HStack {
-                        Text("Better for this Mac: \(suggestion)").themeFont(.callout)
-                        Spacer()
-                        Button("Copy \"ollama pull\"") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString("ollama pull \(suggestion)", forType: .string)
-                        }
-                    }
-                }
-                HStack {
-                    Button("Library…") { c.showLibrary() }
-                    Button("Open Library Folder") { c.openLibraryFolder() }
-                }
-            }
-            Section {
-                LabeledContent("Meeting summaries", value: c.summaryName)
-                Button("Look for Ollama or LM Studio Again") { c.detectLocalLLM() }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-/// Core ML on or off for the current speech model.
-private struct NeuralEngineRow: View {
+/// "Clean up plain fn too": the hotkey alone cleans up, as hotkey + ⌃ does. On General and
+/// Writing; only for a hotkey that has modes, and only while plain is dictate or clean up.
+struct PlainCleanupToggle: View {
     let controller: DictationController
-    @ObservedObject var installer: CoreMLInstaller
 
     var body: some View {
-        if controller.neuralEngineAvailable, let option = controller.currentWhisperModel {
-            Toggle(isOn: Binding(get: { controller.neuralEngineOn || installer.isBusy },
-                                 set: { controller.setNeuralEngine($0) })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Use the Neural Engine")
-                    Text(controller.neuralEngineOn
-                         ? "The speech encoder runs on the Neural Engine, leaving the GPU free."
-                         : "Runs the speech encoder on Apple's Neural Engine: less GPU and battery. A \(option.coreMLMegabytes) MB download; the first load takes a minute or two.")
-                        .captionStyle()
-                }
-            }
-            switch installer.state {
-            case let .downloading(progress):
-                ProgressView("Downloading the Core ML encoder…", value: progress)
-            case .unpacking:
-                ProgressView("Unpacking…")
-            case let .failed(message):
-                InlineMessage(kind: .error, text: message)
-            case .idle:
-                EmptyView()
-            }
-        }
-    }
-}
-
-private struct SnippetsTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .snippets) }
-            Section {
-                Text("Say the phrase on its own, and the text is inserted instead. Say \u{201C}scratch that\u{201D} on its own to undo the last dictation.")
-                    .captionStyle()
-                if model.snippets.isEmpty {
-                    InlineEmptyState(symbol: "text.badge.plus",
-                                     text: "No snippets yet. Try \u{201C}my email\u{201D} → your address, or \u{201C}sign off\u{201D} → your signature.")
-                } else {
-                    HStack(spacing: Theme.Space.m) {
-                        Text("When you say").frame(width: 150, alignment: .leading)
-                        Text("Murmur types")
-                        Spacer()
-                    }
-                    .themeFont(.captionStrong)
-                    .foregroundStyle(Theme.secondaryText)
-                    .accessibilityHidden(true)
-                }
-                ForEach($model.snippets) { $draft in
-                    HStack(alignment: .center, spacing: Theme.Space.m) {
-                        TextField("my email", text: $draft.say)
-                            .textFieldStyle(.plain)
-                            .labelsHidden()
-                            .padding(.horizontal, Theme.Space.s - 2)
-                            .padding(.top, Theme.Space.xs + 2)
-                            .frame(width: 150, height: 48, alignment: .topLeading)
-                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor)))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                                .strokeBorder(Theme.stroke, lineWidth: 1))
-                            .accessibilityLabel("Phrase to say")
-                        TextEditor(text: $draft.insert)
-                            .themeFont(.body)
-                            .scrollContentBackground(.hidden)
-                            .scrollIndicators(.never)
-                            .padding(.horizontal, Theme.Space.xs)
-                            .padding(.vertical, Theme.Space.xxs)
-                            .frame(height: 48)
-                            .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor)))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                                .strokeBorder(Theme.stroke, lineWidth: 1))
-                            .accessibilityLabel("Text to insert")
-                        Button { model.removeSnippet(draft.id) } label: {
-                            Image(systemName: "minus.circle.fill").font(.system(size: 15))
-                                .foregroundStyle(Theme.secondaryText)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove this snippet")
-                        .accessibilityLabel(draft.say.isEmpty ? "Remove snippet" : "Remove snippet \(draft.say)")
-                    }
-                }
-                Button { model.snippets.append(SnippetDraft(Snippet(say: "", insert: ""))) } label: {
-                    Label("Add Snippet", systemImage: "plus")
-                }
-            }
-            Section {
-                HStack {
-                    if let problem = model.snippetProblem {
-                        InlineMessage(kind: .error, text: problem)
-                    } else if model.snippetsChanged {
-                        Text("Not saved yet").captionStyle()
-                    } else {
-                        Text("Saved").captionStyle()
-                    }
-                    Spacer()
-                    Button("Save") { model.saveSnippets() }
-                        .keyboardShortcut("s")
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!model.snippetsChanged || model.snippetProblem != nil)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct MeetingsTab: View {
-    @ObservedObject var model: SettingsModel
-    private var c: DictationController { model.controller }
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .meetings) }
-            Section {
-                Toggle("Offer to take notes when a call starts", isOn: Binding(get: { c.config.meeting.offerWhenCallStarts }, set: { on in
-                    c.editSettings("meeting", "offerWhenCallStarts", json: on ? "true" : "false") { $0.meeting.offerWhenCallStarts == on }
-                }))
-                Text("When Zoom, Teams, FaceTime, Slack or a browser starts using the microphone, Murmur asks. It never records without you saying yes.")
-                    .captionStyle()
-                Toggle("Offer to stop when the call ends", isOn: Binding(get: { c.config.meeting.offerToStopWhenCallEnds }, set: { on in
-                    c.editSettings("meeting", "offerToStopWhenCallEnds", json: on ? "true" : "false") { $0.meeting.offerToStopWhenCallEnds == on }
-                }))
-                Toggle("Record the call's audio, not just my mic", isOn: Binding(get: { c.config.meeting.captureSystemAudio }, set: { on in
-                    c.editSettings("meeting", "captureSystemAudio", json: on ? "true" : "false") { $0.meeting.captureSystemAudio == on }
-                }))
-                Toggle("Write a summary when it ends", isOn: Binding(get: { c.config.meeting.summarize }, set: { on in
-                    c.editSettings("meeting", "summarize", json: on ? "true" : "false") { $0.meeting.summarize == on }
-                }))
-                LabeledContent("Summaries by", value: c.summaryName)
-            }
-            Section {
-                ShortcutField(title: "Start or stop", name: c.meetingShortcutName, target: .meeting, model: model,
-                              note: "Starts Meeting Notes from anywhere, and stops and summarizes them.")
-            }
-            Section {
-                HStack {
-                    Button("Meetings in Library…") { c.showLibrary(section: .meetings) }
-                    Button("Open Folder") { c.openMeetingsFolder() }
-                    if c.meeting != nil { Button("Live Transcript…") { c.showLiveMeeting() } }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct AboutTab: View {
-    @ObservedObject var model: SettingsModel
-    @State private var confirmRemove = false
-    private var c: DictationController { model.controller }
-
-    var body: some View {
-        Form {
-            Section { PageHeader(tab: .about) }
-            Section {
-                LabeledContent("Version", value: c.updater.currentVersion)
-                Picker("Updates", selection: Binding(get: { c.config.updates.betaUpdates }, set: { beta in
-                    c.editSettings("updates", "betaUpdates", json: beta ? "true" : "false") { $0.updates.betaUpdates == beta }
-                })) {
-                    Text("Release").tag(false)
-                    Text("Beta").tag(true)
-                }
-                .pickerStyle(.segmented)
-                Text(c.config.updates.betaUpdates
-                     ? "Beta: new versions arrive first, before everyone else. They may have rough edges."
-                     : "Release: tested versions only. Switch to Beta to try new ones early.")
-                    .captionStyle()
-                HStack {
-                    Button("Check for Updates") { Task { await c.updater.check(userInitiated: true); model.refresh() } }
-                        .disabled(c.updater.state == .checking)
-                    if c.updater.state == .checking {
-                        ProgressView().controlSize(.small)
-                        Text("Checking…").captionStyle()
-                    }
-                    if let release = c.updater.available {
-                        Button(c.updater.isReady ? "Restart to Update (\(release.tag))" : "Update to \(release.tag)") { c.updater.install(release) }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-                if case .upToDate = c.updater.state { InlineMessage(kind: .success, text: "You have the latest version.") }
-                if case let .failed(message) = c.updater.state { InlineMessage(kind: .error, text: message) }
-                if let release = c.updater.available, !release.highlights.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("What's new in \(release.tag)").themeFont(.captionStrong)
-                        ForEach(release.highlights, id: \.self) { Text("• " + $0).themeFont(.caption) }
-                        Button("Full Release Notes…") { c.updater.openReleasePage() }
-                            .buttonStyle(.link).themeFont(.caption).tint(Theme.accentText)
-                    }
-                }
-            }
-            Section {
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Button("Copy Diagnostics") { c.copyDiagnostics() }
-                    Text("Settings and status for a bug report. Nothing you dictated, no API keys.").captionStyle()
-                }
-                HStack {
-                    Button("How to Use Murmur…") { c.showHowTo() }
-                    Button("Setup…") { c.showSetup() }
-                }
-                HStack {
-                    Button("Open Settings File") {
-                        _ = try? Config.loadOrCreate(at: AppPaths.configFile)
-                        NSWorkspace.shared.open(AppPaths.configFile)
-                    }
-                    Button("Open API Keys") { c.openAPIKeys() }
-                    Button("Reload Settings") { c.reloadConfig() }
-                }
-                ForEach(c.problems, id: \.self) { problem in
-                    InlineMessage(kind: .warning, text: problem)
-                }
-                if let failure = c.lastFailure {
-                    Text("Last issue: " + failure).captionStyle().textSelection(.enabled)
-                }
-                // Links into the repository this copy was built from; none for a build without one.
-                if let privacy = AppIdentity.page("blob/main/PRIVACY.md"), let issues = AppIdentity.page("issues/new/choose") {
-                    HStack(spacing: Theme.Space.l) {
-                        Link("Privacy", destination: privacy)
-                        Link("Report a Problem", destination: issues)
-                    }
-                    .themeFont(.callout)
-                    .tint(Theme.accentText)
-                }
-            }
-            Section {
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Button("Remove Murmur…", role: .destructive) { confirmRemove = true }
-                        .tint(Theme.errorText)
-                        .foregroundStyle(Theme.errorText)
-                    Text("Deletes Murmur, its settings, API keys, speech models and permissions.").captionStyle()
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .confirmationDialog("Remove Murmur from this Mac?", isPresented: $confirmRemove) {
-            Button("Remove Murmur", role: .destructive) { c.removeMurmur() }
-        } message: {
-            Text("Murmur moves to the Trash with its settings, API keys, speech models and permissions. Your Library and meeting notes in Documents stay.")
-        }
+        Toggle("Clean up plain \(controller.hotkeyDescription) too", isOn: Binding(
+            get: { controller.plainMode == .clean },
+            set: { controller.setPlainMode($0 ? .clean : .dictate) }))
+            .disabled(![.dictate, .clean].contains(controller.plainMode))
     }
 }
 #endif

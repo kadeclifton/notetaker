@@ -11,6 +11,9 @@ final class LibraryWindowController {
     let model = LibraryModel()
     private var window: NSWindow?
 
+    /// The smallest the window can be made, for the window and its content alike.
+    static let minSize = CGSize(width: 720, height: 440)
+
     func show(store: LibraryStore, meetings: MeetingStore, section: LibrarySection? = nil) {
         model.store = store
         model.meetingStore = meetings
@@ -21,34 +24,35 @@ final class LibraryWindowController {
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "Library"
             window.contentView = NSHostingView(rootView: LibraryView(model: model))
-            window.contentMinSize = NSSize(width: 720, height: 440)
+            window.contentMinSize = Self.minSize
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("MurmurLibrary")
             if window.frame.origin == .zero { window.center() }
             self.window = window
         }
-        // Murmur has no Dock icon; bring the window forward explicitly.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
         // The search field would otherwise take focus by itself and look active.
         window?.makeFirstResponder(nil)
     }
 
-    /// Picks up a piece Compose just saved, if the window is open.
+    /// Picks up a piece Compose just saved, if the window is open (or minimized, so it is current
+    /// when it comes back).
     func refresh() {
-        guard window?.isVisible == true else { return }
+        guard let window, window.isVisible || window.isMiniaturized else { return }
         model.reload()
     }
 }
 
-enum LibrarySection: String, CaseIterable {
-    case compose = "Compose"
-    case meetings = "Meetings"
+/// The Library's two lists: what Compose wrote ("Writing", as in Settings → Writing) and the
+/// meeting notes.
+enum LibrarySection: CaseIterable {
+    case writing
+    case meetings
 
-    /// "Writing", as in Settings → Writing: what Compose wrote.
     var title: String {
         switch self {
-        case .compose: return "Writing"
+        case .writing: return "Writing"
         case .meetings: return "Meetings"
         }
     }
@@ -57,9 +61,9 @@ enum LibrarySection: String, CaseIterable {
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published private(set) var entries: [LibraryEntry] = []
-    @Published var selection: UUID?
+    @Published var entrySelection: UUID?
     @Published var query = ""
-    @Published var section: LibrarySection = .compose
+    @Published var section: LibrarySection = .writing
     @Published private(set) var meetings: [MeetingFile] = []
     @Published var meetingSelection: URL?
     /// Reading the folders; the lists show a spinner rather than "nothing yet" meanwhile.
@@ -79,7 +83,7 @@ final class LibraryModel: ObservableObject {
     private var dirty: LibraryEntry?
     private var pendingSave: Task<Void, Never>?
 
-    var filtered: [LibraryEntry] {
+    var filteredEntries: [LibraryEntry] {
         let words = query.lowercased().split(separator: " ")
         guard !words.isEmpty else { return entries }
         return entries.filter { entry in
@@ -88,7 +92,7 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    var selected: LibraryEntry? { entries.first { $0.id == selection } }
+    var selectedEntry: LibraryEntry? { entries.first { $0.id == entrySelection } }
 
     /// Reads both folders off the main thread, at once, so a big library never holds up the window.
     func reload() {
@@ -107,7 +111,7 @@ final class LibraryModel: ObservableObject {
             // An edit typed while it loaded, not yet written, wins over what was on disk.
             if let dirty = self.dirty, let index = loaded.firstIndex(where: { $0.id == dirty.id }) { loaded[index] = dirty }
             self.entries = loaded
-            if self.selected == nil { self.selection = loaded.first?.id }
+            if self.selectedEntry == nil { self.entrySelection = loaded.first?.id }
             self.meetings = loadedMeetings
             if self.selectedMeeting == nil { self.meetingSelection = loadedMeetings.first?.url }
             self.isLoading = false
@@ -138,12 +142,20 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// Removes the piece's file, then the piece from the list. If the file can't be removed, the
+    /// piece stays, so the list never shows less than the folder holds.
     func delete(_ entry: LibraryEntry) {
+        do {
+            try store?.delete(entry)
+        } catch {
+            NSLog("Murmur: could not delete %@ from the library: %@", entry.fileURL?.path ?? "a piece", "\(error)")
+            NSSound.beep()
+            return
+        }
         if dirty?.id == entry.id { dirty = nil }
-        try? store?.delete(entry)
         let index = entries.firstIndex { $0.id == entry.id } ?? 0
         entries.removeAll { $0.id == entry.id }
-        selection = entries.isEmpty ? nil : entries[min(index, entries.count - 1)].id
+        entrySelection = entries.isEmpty ? nil : entries[min(index, entries.count - 1)].id
     }
 
     func copy(_ entry: LibraryEntry) {
@@ -183,7 +195,7 @@ struct LibraryView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 720, minHeight: 440)
+        .frame(minWidth: LibraryWindowController.minSize.width, minHeight: LibraryWindowController.minSize.height)
         .tint(Theme.accent)
         .followsTextSize()
     }
@@ -192,10 +204,10 @@ struct LibraryView: View {
 
     private var sidebar: some View {
         Group {
-            if model.section == .compose { composeList } else { meetingList }
+            if model.section == .writing { writingList } else { meetingList }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: Theme.Space.s) {
                 Picker("Show", selection: $model.section) {
                     ForEach(LibrarySection.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -203,15 +215,15 @@ struct LibraryView: View {
                 .labelsHidden()
                 SearchField(text: $model.query, prompt: model.section == .meetings ? "Search meetings" : "Search writing")
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.horizontal, Theme.Space.sPlus)
+            .padding(.top, Theme.Space.s)
+            .padding(.bottom, Theme.Space.xsPlus)
         }
     }
 
-    private var composeList: some View {
-        List(selection: $model.selection) {
-            ForEach(DayGroup.group(model.filtered) { $0.created }) { day in
+    private var writingList: some View {
+        List(selection: $model.entrySelection) {
+            ForEach(DayGroup.group(model.filteredEntries) { $0.created }) { day in
                 Section(day.group.title()) {
                     ForEach(day.items) { entry in
                         ComposeRow(entry: entry)
@@ -227,13 +239,13 @@ struct LibraryView: View {
             }
         }
         .listStyle(.sidebar)
-        .onDeleteCommand { if let entry = model.selected { model.delete(entry) } }
+        .onDeleteCommand { if let entry = model.selectedEntry { model.delete(entry) } }
         .overlay {
             if model.isLoading && model.entries.isEmpty {
                 LoadingState()
             } else if model.entries.isEmpty {
-                Text("No pieces yet").captionStyle()
-            } else if model.filtered.isEmpty, !model.query.isEmpty {
+                Text(Self.noWriting).captionStyle()
+            } else if model.filteredEntries.isEmpty, !model.query.isEmpty {
                 ContentUnavailableView.search(text: model.query)
             }
         }
@@ -261,7 +273,7 @@ struct LibraryView: View {
             if model.isLoading && model.meetings.isEmpty {
                 LoadingState()
             } else if model.meetings.isEmpty {
-                Text("No meeting notes yet").captionStyle()
+                Text(Self.noMeetings).captionStyle()
             } else if model.filteredMeetings.isEmpty, !model.query.isEmpty {
                 ContentUnavailableView.search(text: model.query)
             }
@@ -279,18 +291,18 @@ struct LibraryView: View {
                 MeetingDetail(meeting: meeting, model: model).id(meeting.url)
             } else {
                 ContentUnavailableView {
-                    Label(model.meetings.isEmpty ? "No meeting notes yet" : "Pick a meeting", systemImage: "person.2.wave.2")
+                    Label(model.meetings.isEmpty ? Self.noMeetings : "Pick a meeting", systemImage: "person.2.wave.2")
                 } description: {
                     Text("Start Meeting Notes from the menu bar or with its shortcut. Each meeting's transcript and summary is kept here.")
                 } actions: {
                     Button("Open Meetings Folder") { model.openFolder() }
                 }
             }
-        } else if let entry = model.selected {
+        } else if let entry = model.selectedEntry {
             LibraryDetail(entry: entry, model: model).id(entry.id)
         } else {
             ContentUnavailableView {
-                Label(model.entries.isEmpty ? "Nothing composed yet" : "Pick a piece", systemImage: "sparkles")
+                Label(model.entries.isEmpty ? Self.noWriting : "Pick a piece", systemImage: "sparkles")
             } description: {
                 Text("Hold your hotkey with ⌃⌥ and talk it through. Everything Compose writes is kept here.")
             } actions: {
@@ -299,17 +311,16 @@ struct LibraryView: View {
         }
     }
 
+    /// What an empty list says, in the list and beside it alike.
+    private static let noWriting = "No writing yet"
+    private static let noMeetings = "No meeting notes yet"
+
     /// The summary's first line, or that it is still being recorded.
     static func preview(_ meeting: MeetingFile) -> String {
         let line = meeting.summary.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*• ")) }
             .first { !$0.isEmpty && $0.lowercased() != "summary" }
         return line.map { String($0).replacingOccurrences(of: "**", with: "") } ?? "No summary"
-    }
-
-    static func subtitle(_ entry: LibraryEntry) -> String {
-        let date = entry.created.formatted(date: .abbreviated, time: .shortened)
-        return ([date, entry.style.title] + (entry.app.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
     /// The title to show: an email's subject when it has one, else the piece's own title.
@@ -323,6 +334,19 @@ struct LibraryView: View {
               first.lowercased().hasPrefix("subject:") else { return nil }
         let subject = first.dropFirst("subject:".count).trimmingCharacters(in: .whitespaces)
         return subject.isEmpty ? nil : subject
+    }
+
+    /// An email's text split at the end of its "Subject: …" line and the line breaks after it:
+    /// the subject shows as the title, so the editor holds only the body. Without a subject line,
+    /// the prefix is empty and the body is all of the text.
+    static func splitSubject(_ text: String) -> (prefix: String, body: String) {
+        guard subject(text) != nil else { return ("", text) }
+        var index = text.startIndex
+        // Line breaks before the subject line, the subject line, then the line breaks after it.
+        while index < text.endIndex, text[index].isNewline { index = text.index(after: index) }
+        while index < text.endIndex, !text[index].isNewline { index = text.index(after: index) }
+        while index < text.endIndex, text[index].isNewline { index = text.index(after: index) }
+        return (String(text[..<index]), String(text[index...]))
     }
 
     /// "Nov 30, 10:47 PM", with the year only when it isn't this year.
@@ -361,18 +385,18 @@ private struct ComposeRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
                 Text(LibraryView.title(entry)).fontWeight(.semibold).lineLimit(preview.isEmpty ? 2 : 1)
-                Spacer(minLength: 4)
+                Spacer(minLength: Theme.Space.xs)
                 Text(LibraryView.shortDate(entry.created)).captionStyle()
             }
             if !preview.isEmpty {
                 Text(preview).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: Theme.Space.xsPlus) {
                 StyleChip(style: entry.style)
                 if let app = entry.app { Text(app).themeFont(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1) }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Theme.Space.xs)
     }
 
     /// The rest of the writing (or what was said) after the title, as one plain line without
@@ -404,12 +428,12 @@ private struct MeetingRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
                 Text(meeting.title).fontWeight(.semibold).lineLimit(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: Theme.Space.xs)
                 Text(LibraryView.shortDate(meeting.date)).captionStyle()
             }
             Text(LibraryView.preview(meeting)).themeFont(.callout).foregroundStyle(Theme.secondaryText).lineLimit(2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Theme.Space.xs)
     }
 }
 
@@ -432,6 +456,10 @@ private struct ActionButton: View {
 private struct LibraryDetail: View {
     let entry: LibraryEntry
     @ObservedObject var model: LibraryModel
+    /// An email's "Subject: …" line and the line breaks after it. The subject is the page's title,
+    /// so the editor leaves it out; every edit writes it back in front of the body.
+    @State private var subjectPrefix: String
+    /// The body, as edited.
     @State private var draft: String
     @State private var showTranscript = false
     @State private var confirmDelete = false
@@ -439,7 +467,16 @@ private struct LibraryDetail: View {
     init(entry: LibraryEntry, model: LibraryModel) {
         self.entry = entry
         self.model = model
-        _draft = State(initialValue: entry.text)
+        let parts = LibraryView.splitSubject(entry.text)
+        _subjectPrefix = State(initialValue: parts.prefix)
+        _draft = State(initialValue: parts.body)
+    }
+
+    /// What Copy and Share hand on: the whole piece as it now stands, subject included, or what
+    /// was said if nothing was written.
+    private var shareableText: String {
+        let text = subjectPrefix + draft
+        return text.isEmpty ? entry.transcript : text
     }
 
     var body: some View {
@@ -448,14 +485,15 @@ private struct LibraryDetail: View {
             if entry.text.isEmpty && draft.isEmpty {
                 Text("This one was never written (no model, or the panel was closed first). What you said is below; type here to keep your own version.")
                     .themeFont(.callout).foregroundStyle(Theme.secondaryText)
-                    .padding(.horizontal, 24).padding(.bottom, 8)
+                    .padding(.horizontal, Theme.Space.xxl).padding(.bottom, Theme.Space.s)
             }
             TextEditor(text: $draft)
                 .themeFont(.reading)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 19)
-                .onChange(of: draft) { _, text in model.edit(entry.id, text: text) }
+                // The text view adds 5 points of its own, so the text lines up with the title.
+                .padding(.horizontal, Theme.Space.xxl - 5)
+                .onChange(of: draft) { _, text in model.edit(entry.id, text: subjectPrefix + text) }
             Divider()
             DisclosureGroup("What I said", isExpanded: $showTranscript) {
                 ScrollView {
@@ -464,8 +502,8 @@ private struct LibraryDetail: View {
                 .frame(maxHeight: 160)
             }
             .foregroundStyle(Theme.secondaryText)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 10)
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.vertical, Theme.Space.sPlus)
         }
         .confirmationDialog("Delete this piece?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { model.delete(entry) }
@@ -475,10 +513,10 @@ private struct LibraryDetail: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .top, spacing: Theme.Space.m) {
+            VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
                 Text(LibraryView.title(entry)).themeFont(.title).lineLimit(2)
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.Space.sPlus) {
                     StyleChip(style: entry.style)
                     if let app = entry.app { Label(app, systemImage: "macwindow").lineLimit(1).fixedSize() }
                     Label(LibraryView.metaDate(entry.created), systemImage: "calendar").lineLimit(1).fixedSize()
@@ -487,19 +525,20 @@ private struct LibraryDetail: View {
                 .themeFont(.caption)
                 .foregroundStyle(Theme.secondaryText)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Theme.Space.s)
             HStack(spacing: 14) {
-                CopyButton(title: "Copy", text: draft.isEmpty ? entry.transcript : draft, iconOnly: true)
-                ShareLink(item: draft.isEmpty ? entry.transcript : draft) { Image(systemName: "square.and.arrow.up") }
+                CopyButton(title: "Copy", text: shareableText, iconOnly: true)
+                ShareLink(item: shareableText) { Image(systemName: "square.and.arrow.up") }
                     .buttonStyle(.borderless).help("Share").foregroundStyle(Theme.secondaryText)
+                    .accessibilityLabel("Share")
                 ActionButton(title: "Show in Finder", systemImage: "folder") { model.reveal(entry) }
                 ActionButton(title: "Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
-            .padding(.top, 4)
+            .padding(.top, Theme.Space.xs)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.top, Theme.Space.xl)
+        .padding(.bottom, Theme.Space.m)
     }
 }
 
@@ -515,13 +554,13 @@ private struct MeetingDetail: View {
                 ForEach(Array(document.preamble.enumerated()), id: \.offset) { _, block in MarkdownView.row(block) }
                 ForEach(Array(document.sections.dropFirst().enumerated()), id: \.offset) { _, section in
                     if section.title.lowercased() == "transcript" {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: Theme.Space.m) {
                             Text("Transcript").themeFont(.section)
                             MarkdownView(blocks: section.blocks)
                         }
                     } else {
                         Card {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: Theme.Space.s) {
                                 Label(section.title, systemImage: section.title.lowercased() == "summary" ? "text.alignleft" : "doc.text")
                                     .themeFont(.section)
                                 MarkdownView(blocks: section.blocks)
@@ -544,11 +583,11 @@ private struct MeetingDetail: View {
 
     /// The title with the actions beside it, then the details across the whole width.
     private func header(details: String?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
+            HStack(alignment: .top, spacing: Theme.Space.m) {
                 Text(meeting.title).themeFont(.pageTitle).lineLimit(2)
-                Spacer(minLength: 8)
-                actions.padding(.top, 6)
+                Spacer(minLength: Theme.Space.s)
+                actions.padding(.top, Theme.Space.xsPlus)
             }
             Text(details.map { MarkdownView.inline($0) } ?? AttributedString(meeting.date.formatted(date: .long, time: .shortened)))
                 .themeFont(.callout)
@@ -563,6 +602,7 @@ private struct MeetingDetail: View {
             CopyButton(title: "Copy All", text: meeting.markdown, iconOnly: true)
             ShareLink(item: meeting.url) { Image(systemName: "square.and.arrow.up") }
                 .buttonStyle(.borderless).help("Share")
+                .accessibilityLabel("Share")
             ActionButton(title: "Open in Editor", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(meeting.url) }
             ActionButton(title: "Show in Finder", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([meeting.url])

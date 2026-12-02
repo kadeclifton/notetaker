@@ -83,7 +83,7 @@ private struct TodayPanel: View {
             if let started = snapshot.meetingStarted, !showsDays {
                 Label("Recording", systemImage: "record.circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.recordingText)
                 Text(started, style: .timer)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -122,14 +122,15 @@ private struct MeetingPanel: View {
             if let started = snapshot.meetingStarted {
                 Label("Recording", systemImage: "record.circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.recordingText)
                 Text(started, style: .timer)
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("Notes and a summary are written when you stop.")
                     .font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(2)
                 Spacer(minLength: 4)
-                PillLink(title: "Stop & Summarize", systemImage: "stop.fill", tint: .red, link: .stopMeeting)
+                CapsuleLink(title: "Stop & Summarize", systemImage: "stop.fill",
+                            fill: Theme.recording, text: Theme.recordingText, link: .stopMeeting)
             } else if let meeting = snapshot.lastMeeting {
                 Text("Last meeting").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                 Text(meeting.title).font(.headline).lineLimit(1)
@@ -149,25 +150,29 @@ private struct MeetingPanel: View {
                             .font(.caption2.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer(minLength: 0)
-                    PillLink(title: "Start Notes", systemImage: "record.circle", tint: Theme.accent, link: .startMeeting)
+                    CapsuleLink(title: "Start Notes", systemImage: "record.circle",
+                                fill: Theme.accent, text: Theme.accentText, link: .startMeeting)
                 }
             } else {
                 Text("Meeting Notes").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                 Text("Transcribe a call and get a summary with action items.")
                     .font(.caption).lineLimit(3)
                 Spacer(minLength: 4)
-                PillLink(title: "Start Notes", systemImage: "record.circle", tint: Theme.accent, link: .startMeeting)
+                CapsuleLink(title: "Start Notes", systemImage: "record.circle",
+                            fill: Theme.accent, text: Theme.accentText, link: .startMeeting)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
-/// A capsule button that opens Murmur at `url`.
-private struct PillLink: View {
+/// A capsule button that opens Murmur at `link`: a light `fill` behind `text`, the same hue dark
+/// enough to read.
+private struct CapsuleLink: View {
     let title: String
     let systemImage: String
-    let tint: Color
+    let fill: Color
+    let text: Color
     let link: MurmurLink
 
     var body: some View {
@@ -177,8 +182,8 @@ private struct PillLink: View {
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(tint.opacity(0.18)))
-                .foregroundStyle(tint)
+                .background(Capsule().fill(fill.opacity(0.18)))
+                .foregroundStyle(text)
                 .widgetAccentable()
         }
     }
@@ -225,7 +230,9 @@ private struct WeekBars: View {
     }
 }
 
-/// Murmur's 13 bars.
+/// Murmur's 13 bars, drawn with plain shapes rather than `BrandBars`, which is built for the app's
+/// windows (a TimelineView that can animate, a Canvas filled with fixed colors). Here the bars
+/// never move and only need to take the widget's tint.
 private struct BrandMark: View {
     var body: some View {
         GeometryReader { geometry in
