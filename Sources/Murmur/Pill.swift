@@ -5,6 +5,13 @@ import SwiftUI
 import MurmurCore
 import MurmurWidgetViews
 
+// The pill: the small floating capsule that shows what a dictation is doing (listening, its
+// waveform and clock, transcribing, done) and Murmur's short messages.
+//
+// `PillModel` holds what it shows; the controller sets it. `PillController` owns the borderless
+// panel: it fades the pill in and out, resizes it to its content, places it on the screen with
+// the pointer, and remembers where it was dragged. `PillView` draws it.
+
 /// What the floating pill shows.
 enum PillPhase: Equatable {
     case recording(RecordingMode)
@@ -36,8 +43,9 @@ final class PillModel: ObservableObject {
     @Published var phase: PillPhase = .processing("Transcribing")
     @Published var elapsed: TimeInterval = 0
     @Published var remaining: TimeInterval = 300
-    /// Recent loudness, roughly 0...1. Each reading also scrolls the waveform.
-    @Published var level: Float = 0 {
+    /// The latest loudness, roughly 0...1. Each reading scrolls the waveform; only `levels` is
+    /// drawn, so this one is not published.
+    var level: Float = 0 {
         didSet { levels = Array(levels.dropFirst()) + [level] }
     }
     @Published private(set) var levels = [Float](repeating: 0, count: PillModel.historyCount)
@@ -185,7 +193,6 @@ final class PillController {
 
     /// The pill never takes VoiceOver focus, so VoiceOver users hear what it shows instead.
     private func announce(_ phase: PillPhase) {
-        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
         let text: String
         switch phase {
         case .recording(.hold): text = model.mode == .dictate ? "Listening" : "Listening, \(model.mode.title)"
@@ -195,8 +202,7 @@ final class PillController {
         case let .message(message, _): text = message
         case let .done(message): text = "Done, \(message)"
         }
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        VoiceOverAnnouncer.announce(text)
     }
 
     func hide() {
@@ -306,8 +312,9 @@ struct PillView: View {
         .padding(Self.margin)
         .scaleEffect(model.visible || reduceMotion ? 1 : 0.88)
         .opacity(model.visible ? 1 : 0)
-        .animation(.spring(response: 0.32, dampingFraction: 0.78), value: model.visible)
-        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: model.phase.kind)
+        // With Reduce Motion the pill still fades in and out, without the spring.
+        .animation(reduceMotion ? Theme.Motion.fade : Theme.Motion.emphasized, value: model.visible)
+        .motion(Theme.Motion.standard, value: model.phase.kind)
         .accessibilityElement(children: .combine)
     }
 
@@ -323,13 +330,15 @@ struct PillView: View {
                 clock
 
             case .recording(.handsFree):
-                Image(systemName: "lock.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.orange)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: (9 * textScale).rounded(), weight: .semibold))
+                    .foregroundStyle(Theme.attention)
                     .accessibilityHidden(true)
                 if model.liveText.isEmpty { Text("Hands-free") } else { liveWords }
                 ModeTag(mode: model.mode)
                 Waveform(levels: model.levels)
                 if model.remaining <= 30 {
-                    Text("stops in \(Int(model.remaining.rounded(.up)))s").monospacedDigit().foregroundStyle(.orange)
+                    Text("stops in \(Int(model.remaining.rounded(.up)))s").monospacedDigit().foregroundStyle(Theme.attention)
                 } else {
                     clock
                 }
@@ -415,71 +424,39 @@ private struct PillSurface: ViewModifier {
 
     private func frosted(_ content: Content) -> some View {
         content
-            .background(HUDMaterial(height: height))
+            // The blurred, dark material behind the system's volume and brightness HUDs, cut to a
+            // capsule; its round ends follow the height, which grows with the text size.
+            .background(VisualEffectBackground(material: .hudWindow, cornerRadius: height / 2))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.25), radius: 5, y: 2)
             .environment(\.colorScheme, .dark)
     }
 }
 
-/// The blurred, dark material behind the system's volume and brightness HUDs, cut to a capsule.
-private struct HUDMaterial: NSViewRepresentable {
-    let height: CGFloat
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.maskImage = Self.capsuleMask(height: height)
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        // The text size changed: round ends for the new height.
-        if view.maskImage?.size.height != height { view.maskImage = Self.capsuleMask(height: height) }
-    }
-
-    /// Stretches to any width; the round ends keep their shape.
-    static func capsuleMask(height: CGFloat) -> NSImage {
-        let radius = height / 2
-        let image = NSImage(size: NSSize(width: height + 1, height: height), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
-    }
-}
-
 /// The red recording light, breathing gently between full and 60% (still with Reduce Motion).
 private struct RecordingDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         Image(systemName: "circle.fill")
-            .font(.system(size: 8))
+            .font(.system(size: (8 * textScale).rounded()))
             .foregroundStyle(Theme.recording)
             // Never below 60%, so it always reads as a red light.
-            .opacity(dim ? 0.6 : 1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: dim)
-            .onAppear { if !reduceMotion { dim = true } }
+            .breathing(true, dimmed: 0.6, duration: 0.8)
             .accessibilityHidden(true)
     }
 }
 
 /// A green check that bounces once as it appears.
 private struct DoneMark: View {
+    @Environment(\.textScale) private var textScale
     @State private var landed = false
 
     var body: some View {
         Image(systemName: "checkmark.circle.fill")
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.green)
-            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Theme.ready)
+            .font(.system(size: (14 * textScale).rounded(), weight: .semibold))
             .symbolEffect(.bounce, value: landed)
             .onAppear { landed = true }
             .accessibilityHidden(true)
@@ -505,7 +482,6 @@ private struct Waveform: View {
             }
         }
         .frame(width: CGFloat(levels.count) * (Self.bar + Self.gap) - Self.gap, height: 16)
-        .foregroundStyle(.primary)
         .accessibilityHidden(true)
     }
 
@@ -527,18 +503,20 @@ private struct Waveform: View {
 private struct ThinkingBars: View {
     var body: some View {
         BrandBars(height: 16, fill: .color(PillView.ink), animating: true)
-            .foregroundStyle(.primary)
     }
 }
 
 /// "Clean Up" or "Compose" next to "Listening"; nothing for plain dictation.
 private struct ModeTag: View {
     var mode: DictationMode
+    @Environment(\.textScale) private var textScale
 
+    /// Fills deep enough for white text at 4.5:1 or better: Murmur's blue, a deep violet, and a
+    /// burnt orange (the system orange and the icon's violet are too light for white text).
     static func color(_ mode: DictationMode) -> Color {
         switch mode {
-        case .compose: return Theme.violet
-        case .edit: return Theme.attention
+        case .compose: return Color(red: 108 / 255, green: 72 / 255, blue: 230 / 255)
+        case .edit: return Color(red: 184 / 255, green: 80 / 255, blue: 0)
         case .dictate, .clean: return Theme.accent
         }
     }
@@ -549,13 +527,13 @@ private struct ModeTag: View {
             EmptyView()
         case .clean, .compose, .edit:
             Text(mode.title)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.system(size: (10 * textScale).rounded(), weight: .semibold, design: .rounded))
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Self.color(mode).gradient))
+                .padding(.vertical, Theme.Space.xxs)
+                .background(Capsule().fill(Self.color(mode)))
                 .transition(.scale.combined(with: .opacity))
         }
     }

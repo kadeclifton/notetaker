@@ -16,7 +16,7 @@ public struct ErrorLog: Codable, Equatable, Sendable {
     public mutating func add(_ message: String, at date: Date = Date(), home: String = NSHomeDirectory()) {
         var text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if !home.isEmpty, home != "/" { text = text.replacingOccurrences(of: home, with: "~") }
+        text = AppPaths.redactingHome(text, home: home)
         if text.count > 300 { text = String(text.prefix(297)) + "…" }
         // The same problem again moves to the top instead of filling the log.
         entries.removeAll { $0.message == text }

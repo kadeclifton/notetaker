@@ -4,7 +4,8 @@
     python3 scripts/release-notes.py v0.2.3 > notes.md
 
 A pre-release tag (v0.2.3-beta.2) uses the 0.2.3 list. With no list for the version, the notes are
-the install guide alone. Murmur's update menu shows the bullets under the "What's new" heading.
+the install guide alone. The app shows the bullets under the "What's new" heading before it updates
+(ReleaseNotes in Sources/MurmurCore/Updates.swift reads them), so keep that heading.
 """
 import re
 import sys

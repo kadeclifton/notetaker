@@ -45,6 +45,11 @@ final class MeetingRecorder {
     var onChange: (() -> Void)?
     /// Called once when the time limit is reached; the owner should stop the meeting.
     var onTimeLimit: (() -> Void)?
+    /// Called when the notes file could not be written, once until a later write succeeds.
+    var onSaveFailed: ((String) -> Void)?
+    private var saveFailed = false
+    /// Set once call audio stops arriving, so the notes say so only once.
+    private var callAudioStalled = false
 
     /// The model that writes the summary at the end. Murmur may find a local one only after the
     /// recording has started, so it can be set until then.
@@ -53,7 +58,7 @@ final class MeetingRecorder {
         set {
             setup.summarizer = newValue
             // Its name is in the notes' details; never rewrite notes that are finished.
-            if stoppedAt == nil { try? writeFile(summary: nil) }
+            if stoppedAt == nil { save(summary: nil) }
         }
     }
 
@@ -110,8 +115,11 @@ final class MeetingRecorder {
         case let .failure(error)?:
             // Keep going with the mic alone rather than losing the meeting; say so in the notes.
             warnings.append("\(error)")
-            Permissions.reopenIfQuit()
-            Permissions.open(.screenRecording)
+            // Most failures here are a missing permission; a Mac without a display is not one.
+            if !Self.isMissingDisplay(error) {
+                Permissions.reopenIfQuit()
+                Permissions.open(.screenRecording)
+            }
         case nil:
             break
         }
@@ -119,6 +127,11 @@ final class MeetingRecorder {
         pumpTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.pump() }
         }
+    }
+
+    private static func isMissingDisplay(_ error: Error) -> Bool {
+        if case .noDisplay? = error as? SystemAudioError { return true }
+        return false
     }
 
     /// A Core Audio tap where there is one (it also hears FaceTime and iPhone calls, which
@@ -142,6 +155,12 @@ final class MeetingRecorder {
         for chunk in micChunker.append(mic.takeRecorded()) { enqueue(chunk, speaker: .me) }
         if let system {
             for chunk in systemChunker.append(system.takeRecorded()) { enqueue(chunk, speaker: .others) }
+            if !callAudioStalled, let quiet = system.secondsSinceAudio, quiet > 10 {
+                callAudioStalled = true
+                warnings.append("Call audio stopped arriving at \(MeetingTranscript.clock(elapsed - quiet)). If the sound "
+                    + "output changed during the call (headphones connected or removed), the rest of the call may be missing.")
+                save(summary: nil)
+            }
         }
         if elapsed >= setup.config.maxHours * 3600 {
             onTimeLimit?()
@@ -165,8 +184,7 @@ final class MeetingRecorder {
             await previous?.value
             let result: Result<[TimedText], Error>
             do {
-                let wav = Audio.wav(samples: chunk.samples)
-                result = .success(try await transcriber.transcribeSegments(wav: wav, language: language, prompt: prompt))
+                result = .success(try await Self.transcribe(chunk.samples, with: transcriber, language: language, prompt: prompt))
             } catch {
                 result = .failure(error)
             }
@@ -181,12 +199,20 @@ final class MeetingRecorder {
             case let .failure(error):
                 self.warnings.append("Could not transcribe \(speaker.rawValue) at \(MeetingTranscript.clock(chunk.start)): \(error)")
             }
-            try? self.writeFile(summary: nil)
+            self.save(summary: nil)
         }
     }
 
-    /// Stops recording, transcribes what is left, and writes the summary. Returns the notes file.
-    func stop(summarize: Bool, progress: @escaping @MainActor (String) -> Void) async -> URL {
+    /// Encodes and transcribes one piece off the main thread: half a minute of audio is a few
+    /// megabytes of WAV.
+    nonisolated private static func transcribe(_ samples: [Float], with transcriber: Transcriber, language: String?,
+                                               prompt: String?) async throws -> [TimedText] {
+        try await transcriber.transcribeSegments(wav: Audio.wav(samples: samples), language: language, prompt: prompt)
+    }
+
+    /// Stops recording, transcribes what is left, and writes the summary. Returns the notes file,
+    /// or nil when it could not be written (`onSaveFailed` has said why).
+    func stop(summarize: Bool, progress: @escaping @MainActor (String) -> Void) async -> URL? {
         stoppedAt = Date()
         pumpTimer?.invalidate()
         pumpTimer = nil
@@ -225,15 +251,28 @@ final class MeetingRecorder {
                     summary = try await MeetingSummarizer(chat: chat, timeout: setup.config.summaryTimeoutSeconds)
                         .summarize(transcript)
                 } catch {
-                    summary = "_The summary failed: \(error). The full transcript is below._"
+                    summary = MeetingNotes.summaryFailed(error)
                 }
             } else {
-                summary = "_No summary: no language model was found. Start Ollama or LM Studio (or add an API key) "
-                    + "before your next meeting._"
+                summary = MeetingNotes.noModelForSummary
             }
         }
-        try? writeFile(summary: summary, finished: true)
-        return fileURL
+        return save(summary: summary, finished: true) ? fileURL : nil
+    }
+
+    /// Writes the notes file. A failure goes to `onSaveFailed` rather than being lost: a full disk
+    /// or a deleted folder would otherwise end the meeting with no notes and no word why.
+    @discardableResult
+    private func save(summary: String?, finished: Bool = false) -> Bool {
+        do {
+            try writeFile(summary: summary, finished: finished)
+            saveFailed = false
+            return true
+        } catch {
+            if !saveFailed { onSaveFailed?("Could not save the meeting notes to \(fileURL.path): \(error)") }
+            saveFailed = true
+            return false
+        }
     }
 
     private func writeFile(summary: String?, finished: Bool = false) throws {
@@ -248,7 +287,7 @@ final class MeetingRecorder {
         try Data(text.utf8).write(to: fileURL, options: .atomic)
     }
 
-    static func length(_ seconds: TimeInterval) -> String {
+    private static func length(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded())
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
     }

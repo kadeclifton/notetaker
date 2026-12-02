@@ -10,7 +10,7 @@ enum MenuBarIcon {
         case idle
         /// Bars cut out of a filled pill, like the system's own recording indicators.
         case recording
-        /// Dictation switched off: the bars, faded.
+        /// The bars, faded: dictation switched off, and the dim beat of the pulse while Murmur works.
         case off
     }
 

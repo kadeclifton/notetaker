@@ -4,14 +4,6 @@ import XCTest
 import FoundationNetworking
 #endif
 
-final class FakeWhisperServer: WhisperServing, @unchecked Sendable {
-    let baseURL = URL(string: "http://127.0.0.1:47813")!
-    private let lock = NSLock()
-    private var _starts = 0
-    var starts: Int { lock.withLock { _starts } }
-    func ensureRunning() async throws { lock.withLock { _starts += 1 } }
-}
-
 final class WhisperServerTests: XCTestCase {
     var dir: URL!
 
@@ -25,10 +17,7 @@ final class WhisperServerTests: XCTestCase {
     }
 
     func executable(_ name: String, _ body: String) throws -> String {
-        let url = dir.appendingPathComponent(name)
-        try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        return url.path
+        try makeScript(name, in: dir, body)
     }
 
     func testInferenceRequest() async throws {
@@ -56,10 +45,10 @@ final class WhisperServerTests: XCTestCase {
         XCTAssertEqual(segments, [TimedText(start: 0, end: 1.4, text: " Hi."), TimedText(start: 2, end: 6.2, text: " How are you?")])
     }
 
-    func testDefaultSegmentsIsTheWholeClip() async throws {
-        let segments = try await FakeTranscriber(text: "hello").transcribeSegments(
-            wav: Audio.wav(samples: [Float](repeating: 0, count: 32_000)), language: nil, prompt: nil)
-        XCTAssertEqual(segments, [TimedText(start: 0, end: 2, text: "hello")])
+    func testTimeoutSaysHowLongItWaited() {
+        XCTAssertEqual(WhisperServerError.timedOut(seconds: 120).description, "whisper-server did not come up within 2 minutes.")
+        XCTAssertEqual(WhisperServerError.timedOut(seconds: 900).description, "whisper-server did not come up within 15 minutes.")
+        XCTAssertEqual(WhisperServerError.timedOut(seconds: 90).description, "whisper-server did not come up within 90 seconds.")
     }
 
     func testRestartsAServerThatDied() async throws {
@@ -133,13 +122,8 @@ final class WhisperServerTests: XCTestCase {
         XCTAssertTrue(try config.makeTranscriber(env: [:]) is WhisperServerTranscriber)
         config.transcription.whisperCpp.keepModelLoaded = false
         XCTAssertTrue(try config.makeTranscriber(env: [:]) is WhisperCppTranscriber)
-        XCTAssertEqual(WhisperCppTranscriber.locateServer(configuredCli: "", environment: ["PATH": dir.path]),
+        XCTAssertEqual(WhisperCppTranscriber.locateServer(configuredCli: "", environment: ["PATH": dir.path],
+                                                          bundled: nil, searchDirectories: []),
                        dir.appendingPathComponent("whisper-server").path)
     }
-}
-
-final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func next() -> Int { lock.withLock { value += 1; return value } }
 }

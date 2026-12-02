@@ -26,10 +26,16 @@ final class Updater {
     /// Called when `state` changes, for the menu.
     var onChange: (() -> Void)?
 
-    private var repository = UpdatesConfig().repository
+    /// Where releases come from: the settings' choice, else the repository this copy was built
+    /// from. Nil for a build with neither, which then never checks.
+    private var repository = AppIdentity.repository
     private var includeBetas = false
     private var timer: Timer?
     private var checking = false
+    /// What `configure` last set up. Settings are applied again after every change to any of them;
+    /// only a change to these re-arms the checks.
+    private var configured: UpdatesConfig?
+    private var firstCheck: Task<Void, Never>?
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -50,13 +56,18 @@ final class Updater {
 
     /// Checks shortly after launch and then every six hours, if the settings allow it.
     func configure(_ config: UpdatesConfig) {
-        repository = config.repository
+        guard config != configured else { return }
+        configured = config
+        repository = config.repository.isEmpty ? AppIdentity.repository : config.repository
         includeBetas = config.betaUpdates
         timer?.invalidate()
         timer = nil
-        guard config.checkAutomatically else { return }
-        Task { [weak self] in
+        firstCheck?.cancel()
+        firstCheck = nil
+        guard config.checkAutomatically, repository != nil else { return }
+        firstCheck = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
             await self?.check(userInitiated: false)
         }
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
@@ -71,6 +82,12 @@ final class Updater {
         case .installing, .downloading: return
         default: break
         }
+        guard let repository else {
+            if userInitiated {
+                set(.failed("This copy of Murmur was built without a GitHub repository, so it has nowhere to look for updates."))
+            }
+            return
+        }
         checking = true
         defer { checking = false }
         let previous = state
@@ -78,10 +95,13 @@ final class Updater {
         do {
             let latest = try await UpdateChecker(repository: repository).latest(includeBetas: includeBetas)
             if UpdateChecker.isNewer(latest, than: currentVersion) {
-                // Already downloaded: keep it ready.
-                if case let .ready(release, _) = previous, release.tag == latest.tag {
-                    set(previous)
-                    return
+                if case let .ready(release, app) = previous {
+                    // Already downloaded: keep it ready. An older download makes way for this one.
+                    if release.tag == latest.tag {
+                        set(previous)
+                        return
+                    }
+                    Self.discardDownload(app)
                 }
                 prepare(latest, userInitiated: userInitiated)
             } else if userInitiated || available != nil {
@@ -93,7 +113,7 @@ final class Updater {
     }
 
     /// Downloads and verifies in the background; the menu then offers Restart to Update.
-    func prepare(_ release: ReleaseInfo, userInitiated: Bool = false, thenRestart: Bool = false) {
+    private func prepare(_ release: ReleaseInfo, userInitiated: Bool = false, thenRestart: Bool = false) {
         switch state {
         case .installing, .downloading: return
         default: break
@@ -121,74 +141,101 @@ final class Updater {
         if isReady { restartToUpdate() } else { prepare(release, userInitiated: true, thenRestart: true) }
     }
 
-    func restartToUpdate() {
+    private func restartToUpdate() {
         guard case let .ready(release, newApp) = state else { return }
         set(.installing("Installing \(release.tag)…"))
         do {
             try replaceRunningApp(with: newApp)
+            Self.discardDownload(newApp)
             set(.installing("Restarting…"))
             // Quitting saves a running meeting first (AppDelegate.applicationShouldTerminate).
-            relaunch()
+            AppMaintenance.relaunch()
         } catch {
             set(.failed("Update failed: \(Self.describe(error)) You can download it from the release page instead."))
         }
     }
 
     func openReleasePage() {
-        let url = available?.page ?? URL(string: "https://github.com/\(repository)/releases/latest")!
+        guard let url = available?.page ?? repository.flatMap({ URL(string: "https://github.com/\($0)/releases/latest") })
+        else { return }
         NSWorkspace.shared.open(url)
     }
 
     // MARK: Steps
 
+    /// Downloads the release into a folder of its own in the temporary folder, unpacks it and
+    /// checks it. Returns the app; the folder is deleted when anything fails.
     private func downloadAndVerify(_ release: ReleaseInfo) async throws -> URL {
-        let work = FileManager.default.temporaryDirectory.appendingPathComponent("MurmurUpdate-\(UUID().uuidString)")
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(Self.workPrefix + UUID().uuidString)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        do {
+            let newApp = try await download(release, into: work)
+            try await verify(newApp, as: release)
+            return newApp
+        } catch {
+            try? FileManager.default.removeItem(at: work)
+            throw error
+        }
+    }
+
+    private func download(_ release: ReleaseInfo, into work: URL) async throws -> URL {
         let (downloaded, response) = try await URLSession.shared.download(from: release.download)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw UpdaterError("the download answered HTTP \(http.statusCode).")
+            try? FileManager.default.removeItem(at: downloaded)
+            throw MessageError("the download answered HTTP \(http.statusCode).")
         }
         let zip = work.appendingPathComponent("Murmur.zip")
         try FileManager.default.moveItem(at: downloaded, to: zip)
         try await Self.run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path])
-
+        try? FileManager.default.removeItem(at: zip)
         let newApp = work.appendingPathComponent("Murmur.app")
-        guard FileManager.default.fileExists(atPath: newApp.path) else { throw UpdaterError("the zip has no Murmur.app.") }
+        guard FileManager.default.fileExists(atPath: newApp.path) else { throw MessageError("the zip has no Murmur.app.") }
+        return newApp
+    }
 
-        // The whole point: only an app from the same developer, intact and notarized, replaces this one.
+    /// The whole point: only an app from the same developer, intact and notarized, and the release
+    /// it was published as, replaces this one.
+    private func verify(_ newApp: URL, as release: ReleaseInfo) async throws {
         guard let ours = Self.teamIdentifier(of: Bundle.main.bundleURL) else {
-            throw UpdaterError("this copy of Murmur is not signed with a Developer ID, so it cannot verify the update.")
+            throw MessageError("this copy of Murmur is not signed with a Developer ID, so it cannot verify the update.")
         }
         guard Self.teamIdentifier(of: newApp) == ours else {
-            throw UpdaterError("the download is not signed by the same developer.")
+            throw MessageError("the download is not signed by the same developer.")
         }
-        guard Bundle(url: newApp)?.bundleIdentifier == Bundle.main.bundleIdentifier else {
-            throw UpdaterError("the download is a different app.")
+        let bundle = Bundle(url: newApp)
+        guard bundle?.bundleIdentifier == Bundle.main.bundleIdentifier else {
+            throw MessageError("the download is a different app.")
+        }
+        // The version inside must be the release's own (scripts/build-app.sh stamps the tag into it)
+        // and newer than this copy, so an older build cannot be passed off as an update.
+        let bundledVersion = bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        guard let version = bundledVersion.flatMap({ ReleaseVersion($0) }), version == release.version else {
+            throw MessageError("the download is version \(bundledVersion ?? "unknown"), not \(release.version).")
+        }
+        guard let running = ReleaseVersion(currentVersion), running < version else {
+            throw MessageError("the download is not newer than this copy (\(currentVersion)).")
+        }
+        // Signed through Apple's Developer ID chain, for this team, as the Security framework sees it.
+        // Required only when this copy passes the same test, so a copy signed some other way (or a
+        // mistake in the requirement) can never block updates; the checks above and below still apply.
+        if let requirement = Self.developerIDRequirement(team: ours), await Self.satisfies(Bundle.main.bundleURL, requirement) {
+            guard await Self.satisfies(newApp, requirement) else {
+                throw MessageError("the download is not signed with this developer's Developer ID.")
+            }
         }
         // Two separate checks of the same bundle, run side by side: intact, and accepted by Gatekeeper.
         async let intact: Void = Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
         async let notarized: Void = Self.run("/usr/sbin/spctl", ["--assess", "--type", "execute", newApp.path])
         _ = try await (intact, notarized)
-        return newApp
     }
 
     /// Swaps the bundle on disk. The running process keeps its already-open files until it quits.
     private func replaceRunningApp(with newApp: URL) throws {
         let current = Bundle.main.bundleURL
         guard FileManager.default.isWritableFile(atPath: current.deletingLastPathComponent().path) else {
-            throw UpdaterError("Murmur's folder (\(current.deletingLastPathComponent().path)) is not writable.")
+            throw MessageError("Murmur's folder (\(current.deletingLastPathComponent().path)) is not writable.")
         }
         _ = try FileManager.default.replaceItemAt(current, withItemAt: newApp, backupItemName: nil, options: [])
-    }
-
-    private func relaunch() {
-        let path = Bundle.main.bundleURL.path
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // Wait for this process to exit, then open the new copy.
-        process.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", path]
-        try? process.run()
-        NSApp.terminate(nil)
     }
 
     private func set(_ newState: State) {
@@ -198,8 +245,18 @@ final class Updater {
 
     // MARK: Helpers
 
-    /// The Team ID of the certificate an app is signed with; nil for ad-hoc or self-signed builds.
-    static func teamIdentifier(of app: URL) -> String? {
+    private static let workPrefix = "MurmurUpdate-"
+
+    /// Deletes the temporary folder a downloaded update came in.
+    private static func discardDownload(_ app: URL) {
+        let folder = app.deletingLastPathComponent()
+        guard folder.lastPathComponent.hasPrefix(workPrefix) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The Team ID a signature names; nil for ad-hoc builds. It is only what the signature claims:
+    /// `satisfies`, codesign and spctl are what check it.
+    nonisolated private static func teamIdentifier(of app: URL) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
         var info: CFDictionary?
@@ -208,42 +265,42 @@ final class Updater {
         return dictionary[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
+    /// Apple's root certificate, Apple's Developer ID intermediate, a Developer ID Application
+    /// certificate, and this team in it. Nil if the requirement cannot be made.
+    nonisolated private static func developerIDRequirement(team: String) -> SecRequirement? {
+        guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        let text = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+            + " and certificate leaf[subject.OU] = \"\(team)\""
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    /// Whether the app's signature is valid, nested code included, and meets `requirement`. This
+    /// reads the whole bundle, so it runs off the main thread.
+    nonisolated private static func satisfies(_ app: URL, _ requirement: SecRequirement) async -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidityWithErrors(code, flags, requirement, nil) == errSecSuccess
+    }
+
+    /// Runs one of macOS's own tools; throws with what it said when it refuses.
     private static func run(_ tool: String, _ arguments: [String]) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: tool)
-            process.arguments = arguments
-            let errors = Pipe()
-            process.standardError = errors
-            process.standardOutput = FileHandle.nullDevice
-            process.terminationHandler = { finished in
-                if finished.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    let name = (tool as NSString).lastPathComponent
-                    continuation.resume(throwing: UpdaterError("\(name) refused it\(message.isEmpty ? "" : ": \(message)")."))
-                }
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
-            }
+        let result = try await ProcessRunner.run(tool, arguments: arguments)
+        guard result.status == 0 else {
+            let message = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = (tool as NSString).lastPathComponent
+            throw MessageError("\(name) refused it\(message.isEmpty ? "" : ": \(message)").")
         }
     }
 
     private static func describe(_ error: Error) -> String {
-        if let error = error as? UpdaterError { return error.description }
+        if let error = error as? MessageError { return error.description }
         if let error = error as? UpdateError { return error.description }
         if let error = error as? URLError { return error.localizedDescription + "." }
         return "\(error)."
     }
-}
-
-private struct UpdaterError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
 }
 #endif

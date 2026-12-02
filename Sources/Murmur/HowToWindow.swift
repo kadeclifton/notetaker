@@ -31,7 +31,7 @@ final class HowToWindowController {
         }
         window?.contentView = NSHostingView(rootView: view.followsTextSize())
         window?.center()
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
     }
 }
@@ -48,7 +48,7 @@ private struct HowToView: View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             HStack(spacing: Theme.Space.l) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text("Talk anywhere you can type.").themeFont(.title)
                     Text("Hold a key, talk, let go. Your words appear where the cursor is.")
                         .themeFont(.callout).foregroundStyle(Theme.secondaryText)
@@ -117,7 +117,7 @@ private struct HowToItem {
     let text: String
 }
 
-/// The widest key chip on the page.
+/// The widest key cap on the page.
 private struct KeyWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
@@ -131,15 +131,11 @@ private struct HowToCard: View {
     let keyWidth: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
             GroupLabel(title)
             ForEach(rows, id: \.keys) { row in
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
-                    Text(row.keys)
-                        .themeFont(.keyLarge)
-                        .padding(.horizontal, Theme.Space.s)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).fill(Theme.fillHover))
+                    KeyCap(row.keys, size: .large)
                         .fixedSize()
                         // Its own width, before the shared column width is applied.
                         .background(GeometryReader { proxy in Color.clear.preference(key: KeyWidthKey.self, value: proxy.size.width) })
@@ -152,7 +148,7 @@ private struct HowToCard: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(Theme.Space.l - 2)
+        .padding(Theme.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardBackground()
     }

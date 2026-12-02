@@ -78,7 +78,7 @@ public enum ComposeStyle: String, Codable, Sendable, CaseIterable {
     }
 
     /// The style the app (and, in a browser, the page) suggests. Nil when it does not say.
-    public static func forApp(_ context: CleanupContext) -> ComposeStyle? {
+    public static func forApp(_ context: TargetContext) -> ComposeStyle? {
         let app = (context.appName ?? "").lowercased()
         let title = (context.windowTitle ?? "").lowercased()
         let byApp: [ComposeStyle: Set<String>] = [
@@ -107,20 +107,22 @@ public enum ComposeStyle: String, Codable, Sendable, CaseIterable {
         case spoken
         case app(String)
         case setting
-        case none
+        /// Nothing suggested a style, so the model picks the form.
+        case fallback
     }
 
     /// A style picked in the preview wins, then one said out loud, then the setting, then the app.
-    public static func resolve(chosen: ComposeStyle?, transcript: String, context: CleanupContext,
+    public static func resolve(chosen: ComposeStyle?, transcript: String, context: TargetContext,
                                defaultStyle: ComposeStyle) -> (style: ComposeStyle, source: Source) {
         if let chosen { return (chosen, .chosen) }
         if let spoken = spokenCue(in: transcript) { return (spoken, .spoken) }
         if defaultStyle != .auto { return (defaultStyle, .setting) }
         if let fromApp = forApp(context) { return (fromApp, .app(context.appName ?? "this app")) }
-        return (.auto, .none)
+        return (.auto, .fallback)
     }
 }
 
+/// The prompt that turns a spoken draft into finished writing in a given style.
 public enum ComposePrompt {
     public static func system(style: ComposeStyle, extraInstructions: String = "") -> String {
         var prompt = """
@@ -141,7 +143,7 @@ public enum ComposePrompt {
         return prompt
     }
 
-    public static func user(_ transcript: String, context: CleanupContext) -> String {
+    public static func user(_ transcript: String, context: TargetContext) -> String {
         var message = ""
         if let app = context.appName, !app.isEmpty {
             message += "It will be pasted into \(app)"
@@ -150,22 +152,6 @@ public enum ComposePrompt {
         }
         message += "<transcript>\n\(transcript)\n</transcript>"
         return message
-    }
-
-    /// The part of a partial reply worth showing: no reasoning block, no wrapper.
-    public static func visible(_ partial: String) -> String {
-        var text = partial
-        if let close = text.range(of: "</think>", options: .backwards) {
-            // Everything up to the reasoning's end. "Thinking" builds (Qwen3 2507) open the block
-            // in their prompt template, so the reply has only the closing tag.
-            text = String(text[close.upperBound...])
-        } else if text.contains("<think>") {
-            return ""
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("<transcript>") { text.removeFirst("<transcript>".count) }
-        if text.hasSuffix("</transcript>") { text.removeLast("</transcript>".count) }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -199,31 +185,23 @@ public struct Composer: Sendable {
 
     /// Yields the whole text so far each time more arrives. Throws `ComposeError.empty` if the
     /// model says nothing. A little randomness lets "Try Again" give a different take.
-    public func write(_ transcript: String, style: ComposeStyle, context: CleanupContext,
+    public func write(_ transcript: String, style: ComposeStyle, context: TargetContext,
                       temperature: Double = 0.3) -> AsyncThrowingStream<String, Error> {
         let pieces = chat.stream(system: ComposePrompt.system(style: style, extraInstructions: extraInstructions),
                                  user: ComposePrompt.user(transcript, context: context),
                                  maxTokens: 4096, temperature: temperature, timeout: timeout)
-        return AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    var raw = ""
-                    var shown = ""
-                    for try await piece in pieces {
-                        raw += piece
-                        let visible = ComposePrompt.visible(raw)
-                        if visible != shown {
-                            shown = visible
-                            continuation.yield(visible)
-                        }
-                    }
-                    if shown.isEmpty { throw ComposeError.empty }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+        return ChatStream.run { yield in
+            var raw = ""
+            var shown = ""
+            for try await piece in pieces {
+                raw += piece
+                let visible = ChatText.visible(raw)
+                if visible != shown {
+                    shown = visible
+                    yield(visible)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            if shown.isEmpty { throw ComposeError.empty }
         }
     }
 }

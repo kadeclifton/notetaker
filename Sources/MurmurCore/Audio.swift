@@ -1,5 +1,7 @@
 import Foundation
 
+/// Audio as Murmur handles it: 16 kHz mono Float samples in -1...1, from the microphone or the
+/// call, and the WAV files sent to speech engines.
 public enum Audio {
     /// Whisper wants 16 kHz mono.
     public static let sampleRate = 16_000
@@ -24,19 +26,26 @@ public enum Audio {
         append(UInt16(16))              // bits per sample
         data.append(contentsOf: Array("data".utf8))
         append(UInt32(dataSize))
-        var pcm = [Int16](repeating: 0, count: samples.count)
-        for (i, s) in samples.enumerated() {
+        for s in samples {
             let clamped = max(-1, min(1, s.isFinite ? s : 0))
-            pcm[i] = Int16((clamped * Float(Int16.max)).rounded())
-        }
-        pcm.withUnsafeBufferPointer { buffer in
-            for sample in buffer { append(sample) }
+            append(Int16((clamped * Float(Int16.max)).rounded()))
         }
         return data
     }
 
+    /// A recording as it is sent for transcription: silence at either end trimmed, quiet speech
+    /// boosted, encoded as WAV.
+    public static func preparedWAV(_ samples: [Float]) -> Data {
+        wav(samples: boosted(trimmingSilence(samples)))
+    }
+
     public static func duration(of samples: [Float], sampleRate: Int = Audio.sampleRate) -> TimeInterval {
         Double(samples.count) / Double(sampleRate)
+    }
+
+    /// The length of a WAV file made by `wav(samples:)`: 16-bit mono after a 44-byte header.
+    static func duration(ofWAV data: Data, sampleRate: Int = Audio.sampleRate) -> TimeInterval {
+        Double(max(0, data.count - 44)) / Double(sampleRate * 2)
     }
 
     public static func rms<C: Collection>(_ samples: C) -> Float where C.Element == Float {
@@ -50,14 +59,7 @@ public enum Audio {
     /// ("Thank you.") for silence, so silent clips are not sent at all. Low enough for a webcam
     /// mic across a desk; a room with nobody talking stays under it.
     public static func isSilent(_ samples: [Float], threshold: Float = 0.0015, sampleRate: Int = Audio.sampleRate) -> Bool {
-        let window = max(1, sampleRate / 20)
-        var start = 0
-        while start < samples.count {
-            let end = min(samples.count, start + window)
-            if rms(samples[start..<end]) > threshold { return false }
-            start = end
-        }
-        return true
+        loudest(samples, sampleRate: sampleRate) <= threshold
     }
 
     /// Drops the silence before the first sound and after the last, keeping `padding` seconds on

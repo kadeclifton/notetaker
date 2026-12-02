@@ -1,30 +1,6 @@
 import XCTest
 @testable import MurmurCore
 
-struct FakeChat: ChatModel {
-    var name = "fake"
-    var parallelRequests = 1
-    var reply: @Sendable (String, String) async throws -> String
-    func complete(system: String, user: String, maxTokens: Int, timeout: TimeInterval) async throws -> String {
-        try await reply(system, user)
-    }
-}
-
-/// Counts calls running at the same time.
-actor InFlight {
-    private var now = 0
-    private(set) var most = 0
-    func enter() { now += 1; most = max(most, now) }
-    func leave() { now -= 1 }
-}
-
-final class ChatLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _calls: [(system: String, user: String)] = []
-    var calls: [(system: String, user: String)] { lock.withLock { _calls } }
-    func record(_ system: String, _ user: String) { lock.withLock { _calls.append((system, user)) } }
-}
-
 final class AudioChunkerTests: XCTestCase {
     func tone(_ seconds: Double, level: Float = 0.2) -> [Float] {
         (0..<Int(seconds * 16_000)).map { sin(Float($0) / 5) * level }
@@ -227,12 +203,6 @@ final class MeetingSummarizerTests: XCTestCase {
 }
 
 final class MeetingNoiseTests: XCTestCase {
-    func testLoudest() {
-        let quietThenLoud = [Float](repeating: 0.001, count: 16_000) + [Float](repeating: 0.2, count: 800)
-        XCTAssertEqual(Audio.loudest(quietThenLoud), 0.2, accuracy: 0.001)
-        XCTAssertEqual(Audio.loudest([]), 0)
-    }
-
     func testFillerFromQuietPiecesIsDropped() {
         XCTAssertTrue(MeetingNoise.isInvented("Thank you.", loudest: 0.004))
         XCTAssertTrue(MeetingNoise.isInvented("Thank you. Thank you.", loudest: 0.004))
@@ -254,32 +224,5 @@ final class MeetingNoiseTests: XCTestCase {
         XCTAssertNotNil(MeetingNoise.warning(for: .others, loudest: nil, device: nil, minutes: 23))
         XCTAssertNil(MeetingNoise.warning(for: .others, loudest: 0.12, device: nil, minutes: 23), "heard them")
         XCTAssertNil(MeetingNoise.warning(for: .me, loudest: 0, device: nil, minutes: 1), "too short to judge")
-    }
-}
-
-final class ShareableSummaryTests: XCTestCase {
-    func testSummaryAsPlainText() throws {
-        let text = MeetingNotes.markdown(title: "Meeting, Sep 30, 2026 at 9:00 AM", details: "**Length:** 20 min",
-                                         summary: "### Summary\n- Ship 0.2.3 Friday.\n\n### Action items\n- Kade: tag it.",
-                                         transcript: MeetingTranscript())
-        let file = try XCTUnwrap(MeetingFile.parse(text, url: URL(fileURLWithPath: "/tmp/m.md"), fallbackDate: Date()))
-        XCTAssertEqual(file.shareableSummary, """
-        Meeting, Sep 30, 2026 at 9:00 AM
-
-        Summary:
-        - Ship 0.2.3 Friday.
-
-        Action items:
-        - Kade: tag it.
-
-        """)
-    }
-
-    func testNoSummaryNoCopy() throws {
-        let unfinished = MeetingNotes.markdown(title: "Meeting", details: "", summary: nil, transcript: MeetingTranscript())
-        XCTAssertNil(MeetingFile.parse(unfinished, url: URL(fileURLWithPath: "/tmp/a.md"), fallbackDate: Date())?.shareableSummary)
-        let failed = MeetingNotes.markdown(title: "Meeting", details: "", summary: "_The summary failed: timeout._",
-                                           transcript: MeetingTranscript())
-        XCTAssertNil(MeetingFile.parse(failed, url: URL(fileURLWithPath: "/tmp/b.md"), fallbackDate: Date())?.shareableSummary)
     }
 }

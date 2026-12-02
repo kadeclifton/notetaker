@@ -38,10 +38,22 @@ extension View {
         modifier(PanelSurface(cornerRadius: cornerRadius, material: material))
     }
 
-    /// A card on the window: the quiet fill and a hairline, at the card radius.
-    func cardBackground(_ fill: Color = Theme.fillCard, radius: CGFloat = Theme.Radius.card) -> some View {
-        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 0.5))
+    /// A card on the window: a quiet fill (`Theme.fillCard` unless given) and a hairline, at the
+    /// card radius.
+    func cardBackground(_ fill: Color = Theme.fillCard) -> some View {
+        background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.stroke, lineWidth: 0.5))
+    }
+
+    /// A text field or editor Murmur draws itself: the text background and a hairline, at the
+    /// small radius. The control inside draws no background of its own (`.textFieldStyle(.plain)`,
+    /// `.scrollContentBackground(.hidden)`), so fields side by side look the same.
+    func fieldBackground() -> some View {
+        background(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+            .fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                .strokeBorder(Theme.stroke, lineWidth: 1))
     }
 
     /// Secondary text at the caption size: details and explanations.
@@ -67,6 +79,12 @@ struct VisualEffectBackground: NSViewRepresentable {
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
+        // The radius can change while shown: the pill's height follows the text size.
+        if cornerRadius <= 0 {
+            view.maskImage = nil
+        } else if view.maskImage?.size.width != cornerRadius * 2 + 1 {
+            view.maskImage = Self.mask(cornerRadius)
+        }
     }
 
     /// Stretches to any size; the corners keep their shape.
@@ -106,22 +124,26 @@ struct StatusBadge: View {
     }
 }
 
-private extension View {
-    /// A gentle breathing, for "recording". Still with Reduce Motion.
+extension View {
+    /// A gentle breathing, for a recording light: the opacity eases down to `dimmed` over
+    /// `duration` seconds and back, over and over. Still with Reduce Motion.
     @ViewBuilder
-    func breathing(_ on: Bool) -> some View {
-        if on { modifier(Breathing()) } else { self }
+    func breathing(_ on: Bool, dimmed: Double = 0.35, duration: Double = 0.9) -> some View {
+        if on { modifier(Breathing(dimmed: dimmed, duration: duration)) } else { self }
     }
 }
 
 private struct Breathing: ViewModifier {
+    let dimmed: Double
+    let duration: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
     func body(content: Content) -> some View {
         content
-            .opacity(dim ? 0.35 : 1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+            // Full strength whenever Reduce Motion is on, even if it was turned on mid-breath.
+            .opacity(dim && !reduceMotion ? dimmed : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: duration).repeatForever(autoreverses: true), value: dim)
             .onAppear { if !reduceMotion { dim = true } }
     }
 }
@@ -129,12 +151,23 @@ private struct Breathing: ViewModifier {
 /// A white symbol on a colored rounded square, like System Settings' icons.
 struct IconTile: View {
     let symbol: String
-    let color: Color
-    var size: CGFloat = 20
+    let fill: AnyShapeStyle
+    let size: CGFloat
+
+    /// On the color's own gentle gradient.
+    init(symbol: String, color: Color, size: CGFloat = 20) {
+        self.init(symbol: symbol, fill: AnyShapeStyle(color.gradient), size: size)
+    }
+
+    init(symbol: String, fill: AnyShapeStyle, size: CGFloat = 20) {
+        self.symbol = symbol
+        self.fill = fill
+        self.size = size
+    }
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(color.gradient)
+            .fill(fill)
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: symbol)
@@ -219,13 +252,13 @@ struct RowButtonStyle: ButtonStyle {
     }
 }
 
-/// A Control Center module: lifts a little under the pointer and presses in at once.
+/// A Control Center module: a quiet fill under the pointer, and it presses in at once.
 struct TileButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        TileBodyStyle(configuration: configuration)
+        TileBody(configuration: configuration)
     }
 
-    private struct TileBodyStyle: View {
+    private struct TileBody: View {
         let configuration: ButtonStyleConfiguration
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
@@ -312,7 +345,7 @@ struct InlineEmptyState: View {
     var body: some View {
         HStack(spacing: Theme.Space.s) {
             Image(systemName: symbol)
-                .font(.system(size: 13))
+                .themeFont(.body)
                 .foregroundStyle(Theme.secondaryText)
                 .accessibilityHidden(true)
             Text(text).captionStyle().fixedSize(horizontal: false, vertical: true)
@@ -331,8 +364,7 @@ struct InlineMessage: View {
     var body: some View {
         Label {
             // Messages may carry `code` (a command to run): shown in the monospaced font.
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                 ?? AttributedString(text))
+            Text(MarkdownView.inline(text))
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: symbol)

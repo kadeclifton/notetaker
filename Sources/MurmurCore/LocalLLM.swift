@@ -40,8 +40,10 @@ public struct LocalLLM: Sendable, Equatable {
 
     /// The configured model if one is set, else the best model on offer for the purpose.
     /// For cleanup only small general chat models qualify; nil means "don't use a local model".
+    /// `thinking` lists the models seen reasoning although asked not to.
     public func pickModel(preferred: String = "", for purpose: Purpose = .cleanup,
-                          memoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> String? {
+                          memoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+                          thinking: ThinkingModels = .shared) -> String? {
         if !preferred.isEmpty { return preferred }
         let chat = models.filter { name in
             let lower = name.lowercased()
@@ -49,7 +51,7 @@ public struct LocalLLM: Sendable, Equatable {
         }
         // "Thinking" builds reason before every answer, which adds 20-40 s; use them only when
         // nothing else will do.
-        let quick = chat.filter { !isCode($0) && !Self.alwaysThinks($0) }
+        let quick = chat.filter { !isCode($0) && !Self.alwaysThinks($0, thinking: thinking) }
         let general = quick.isEmpty ? chat.filter { !isCode($0) } : quick
         switch purpose {
         case .cleanup:
@@ -70,14 +72,13 @@ public struct LocalLLM: Sendable, Equatable {
     static let composeMemoryShare = 0.6
 
     func fitsInMemory(_ name: String, memoryBytes: UInt64) -> Bool {
-        let bytes = sizes[name].map(Double.init) ?? Self.parameterBillions(in: name).map { $0 * 600_000_000 }
-        guard let bytes else { return true }
+        guard let bytes = estimatedBytes(of: name) else { return true }
         return bytes <= Double(memoryBytes) * Self.composeMemoryShare
     }
 
     /// The Ollama model worth pulling for Compose on a Mac with this much memory.
     public static func suggestedComposeModel(memoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> String {
-        let gigabytes = Double(memoryBytes) / 1_073_741_824
+        let gigabytes = Double(memoryBytes) / Double(1 << 30)
         if gigabytes >= 31 { return "qwen3:30b" }
         if gigabytes >= 23 { return "qwen3:14b" }
         if gigabytes >= 15 { return "qwen3:8b" }
@@ -97,12 +98,13 @@ public struct LocalLLM: Sendable, Equatable {
             let sorted = matches.sorted { size(of: $0) < size(of: $1) }
             return smallestFirst ? sorted.first : sorted.last
         }
-        return smallestFirst ? names.min { size(of: $0) < size(of: $1) } : names.first
+        // No preferred family: the smallest or the biggest of the rest. Ties keep the server's order.
+        return smallestFirst ? names.min { size(of: $0) < size(of: $1) } : names.max { size(of: $0) < size(of: $1) }
     }
 
-    /// A build that reasons whatever it is asked: named so, or seen doing it (ThinkingModels).
-    static func alwaysThinks(_ name: String) -> Bool {
-        name.lowercased().contains("thinking") || ThinkingModels.shared.contains(name)
+    /// A build that reasons whatever it is asked: named so, or seen doing it.
+    static func alwaysThinks(_ name: String, thinking: ThinkingModels) -> Bool {
+        name.lowercased().contains("thinking") || thinking.contains(name)
     }
 
     private func isCode(_ name: String) -> Bool {
@@ -116,11 +118,16 @@ public struct LocalLLM: Sendable, Equatable {
         return true // no size information at all: let it through
     }
 
-    /// Size for sorting: bytes when known, else parameters from the name, else unknown last.
+    /// Size for sorting: as estimated, with unknown sizes last.
     private func size(of name: String) -> Double {
+        estimatedBytes(of: name) ?? .greatestFiniteMagnitude
+    }
+
+    /// About how many bytes a model takes: what the server says, else its parameter count from
+    /// the name at about 0.6 bytes each (4-bit weights plus overhead). Nil when neither is known.
+    func estimatedBytes(of name: String) -> Double? {
         if let bytes = sizes[name] { return Double(bytes) }
-        if let billions = Self.parameterBillions(in: name) { return billions * 600_000_000 }
-        return .greatestFiniteMagnitude
+        return Self.parameterBillions(in: name).map { $0 * 600_000_000 }
     }
 
     /// "qwen2.5-7b-instruct" → 7, "llama3.2:3b" → 3, "qwen3-coder:30b" → 30, "phi3" → nil.
@@ -204,8 +211,9 @@ extension LocalLLM {
     public var isOllama: Bool { server == Self.ollama.name }
 
     /// An empty /api/generate request loads the model (if needed) and sets how long it stays loaded.
-    /// Ollama's OpenAI-compatible endpoint has no keep-alive setting, so Murmur sends this after each
-    /// cleanup to restore the chosen time, and once at launch to load the model before the first dictation.
+    /// Every chat request resets that time to Ollama's default, as Murmur's requests do not set it,
+    /// so Murmur sends this after each cleanup to restore the chosen time, and once at launch to
+    /// load the model before the first dictation.
     public static func keepAliveRequest(model: String, keepAlive: KeepAlive) -> URLRequest {
         var request = URLRequest(url: ollama.root.appendingPathComponent("api/generate"))
         request.httpMethod = "POST"

@@ -1,8 +1,8 @@
 import Foundation
 
-/// What happens to a dictation after Whisper hears it.
+/// What happens to a dictation once it is transcribed.
 public enum DictationMode: String, Codable, Sendable, CaseIterable {
-    /// Exactly what Whisper heard, inserted at once. No language model.
+    /// Exactly what the speech engine heard, inserted at once. No language model.
     case dictate
     /// Filler words out, punctuation fixed, words kept (the cleanup LLM).
     case clean
@@ -81,7 +81,7 @@ public struct ModesConfig: Codable, Equatable, Sendable {
 
 extension ModifierKey {
     /// The device-independent flag this key sets itself, which does not count as an extra modifier.
-    public var shortcutModifier: ShortcutModifiers {
+    var shortcutModifier: ShortcutModifiers {
         switch self {
         case .fn: return []
         case .leftControl, .rightControl: return .control

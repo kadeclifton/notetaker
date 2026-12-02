@@ -70,8 +70,8 @@ public actor IncrementalTranscription {
         let context = pieces.joined(separator: " ").split(separator: " ").suffix(30).joined(separator: " ")
         let prompt = [self.prompt, context.isEmpty ? nil : context].compactMap { $0 }.joined(separator: " ")
         do {
-            let wav = Audio.wav(samples: Audio.boosted(Audio.trimmingSilence(samples)))
-            let text = try await transcriber.transcribe(wav: wav, language: language, prompt: prompt.isEmpty ? nil : prompt)
+            let text = try await transcriber.transcribe(wav: Audio.preparedWAV(samples), language: language,
+                                                        prompt: prompt.isEmpty ? nil : prompt)
             let clean = TranscriptFilter.clean(text)
             if !clean.isEmpty { pieces.append(clean) }
         } catch {

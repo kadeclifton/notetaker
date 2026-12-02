@@ -7,9 +7,9 @@ import MurmurWidgetViews
 
 /// `Murmur --snapshots <folder>`: the screenshot tests. Opens every window and state with made-up
 /// data, without starting anything (no hotkey, microphone, models, update check or network), saves
-/// each as a PNG in <folder> with a report.md, and exits with 1 if any of them drew nothing, as
-/// 0.2.5's Settings did. CI runs it on every push and attaches the folder to the run, so a design
-/// change can be looked at without installing it.
+/// each as a PNG in <folder> with a report.md, and exits with 1 if any of them drew nothing (a
+/// window can open and stay blank, as Settings once did). CI runs it on every push and attaches the
+/// folder to the run, so a design change can be looked at without installing it.
 @MainActor
 enum Snapshots {
     static func folder(in arguments: [String] = CommandLine.arguments) -> URL? {
@@ -63,14 +63,14 @@ enum Snapshots {
         controllers.append(library)
         let listAndDetail: [(String, CGRect)] = [("list", CGRect(x: 0, y: 0, width: 240, height: edge)),
                                                  ("detail", CGRect(x: 320, y: 0, width: edge, height: edge))]
-        library.show(store: LibraryStore(folder: libraryFolder), meetings: MeetingStore(folder: meetingsFolder), section: .compose)
+        library.show(store: LibraryStore(folder: libraryFolder), meetings: MeetingStore(folder: meetingsFolder), section: .writing)
         await camera.shoot("library-writing", window(titled: "Library"), regions: listAndDetail)
         library.show(store: LibraryStore(folder: libraryFolder), meetings: MeetingStore(folder: meetingsFolder), section: .meetings)
         await camera.shoot("library-meetings", window(titled: "Library"), regions: listAndDetail)
         let emptyLibrary = LibraryWindowController()
         controllers.append(emptyLibrary)
         emptyLibrary.show(store: LibraryStore(folder: work.appendingPathComponent("Empty")),
-                          meetings: MeetingStore(folder: work.appendingPathComponent("NoMeetings")), section: .compose)
+                          meetings: MeetingStore(folder: work.appendingPathComponent("NoMeetings")), section: .writing)
         await camera.shoot("library-empty", window(titled: "Library"))
 
         let live = MeetingLiveWindowController()
@@ -109,7 +109,7 @@ enum Snapshots {
 
         let compose = ComposeController(inserter: TextInserter())
         controllers.append(compose)
-        let session = ComposeSession(context: CleanupContext(appName: "Mail", windowTitle: nil), target: nil)
+        let session = ComposeSession(context: TargetContext(appName: "Mail", windowTitle: nil), target: nil)
         session.transcript = "tell sam the launch moves to the fourteenth because the beta needs another week and ask if that still works for the press call"
         session.text = "Subject: Launch moves to the 14th\n\nHi Sam,\n\nThe launch moves to the 14th: the beta needs one more week. "
             + "Does that still work for the press call?\n\nThanks,\nAlex"
@@ -134,10 +134,7 @@ enum Snapshots {
 
         let offers: [(String, CallOfferContent)] = [
             ("call-offer", CallOfferContent.start(app: "FaceTime", icon: CallWatcher.icon(bundleID: "com.apple.FaceTime"))),
-            ("call-offer-stop", CallOfferContent(kind: .stop, title: "The call seems to be over",
-                                                 message: "Stop the meeting notes now and Murmur writes the summary.",
-                                                 primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again",
-                                                 icon: NSApp.applicationIconImage)),
+            ("call-offer-stop", CallOfferContent.stop(callOver: true, icon: NSApp.applicationIconImage)),
         ]
         for (name, content) in offers {
             let offerView = NSHostingView(rootView: CallOfferView(content: content, accept: {}, later: {}, neverAction: {}).followsTextSize())
@@ -259,8 +256,8 @@ enum Snapshots {
         // First run, dictation off: every empty state at once.
         var empty = MenuState()
         empty.status = "Off"
-        empty.statusColor = .gray
-        empty.enabled = false
+        empty.statusColor = Theme.inactive
+        empty.dictationEnabled = false
         empty.hints = hints
         return [("menu-ready", ready), ("menu-meeting", meeting), ("menu-attention", attention), ("menu-empty", empty)]
     }
@@ -368,8 +365,8 @@ final class Camera {
     }
 
     /// Before trusting any result: a window with text must show content, and an empty window and an
-    /// empty blurred sidebar (0.2.5's Settings) must not. Uses AppKit drawing if the window server
-    /// cannot capture Murmur's own windows here.
+    /// empty blurred sidebar (what a blank Settings window looks like) must not. Uses AppKit
+    /// drawing if the window server cannot capture Murmur's own windows here.
     func calibrate() async -> Bool {
         let label = NSTextField(labelWithString: "Murmur screenshot check")
         label.font = .systemFont(ofSize: 22, weight: .semibold)

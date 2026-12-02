@@ -74,7 +74,7 @@ public struct DictationStateMachine: Sendable {
                 doubleTapWindow: Double(config.timing.doubleTapWindowMs) / 1000,
                 chordGuard: Double(config.timing.chordGuardMs) / 1000,
                 maxDuration: max(10, config.handsFree.maxMinutes * 60),
-                transcribeOnTimeLimit: config.handsFree.onTimeLimit.lowercased() != "discard"
+                transcribeOnTimeLimit: config.handsFree.onTimeLimit == .transcribe
             )
         }
     }
@@ -152,7 +152,13 @@ public struct DictationStateMachine: Sendable {
             // Key repeat or a missed key-up; the key is still down either way.
             return timeLimitCheck(now)
 
-        case let (.awaitingSecondTap(since, _), .hotkeyDown):
+        case let (.awaitingSecondTap(since, releasedAt), .hotkeyDown):
+            guard now - releasedAt < timing.doubleTapWindow else {
+                // Too late for a double-tap, though no tick has ended the wait yet (the app was
+                // busy): this press is a new hold. The microphone is still on, so it carries on.
+                state = .holding(recordingSince: since, pressedAt: now)
+                return []
+            }
             state = .handsFree(recordingSince: since)
             return [.modeChanged(.handsFree)]
 

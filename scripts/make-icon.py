@@ -8,9 +8,10 @@ for the stressed MUR, a dip where the second "m" hums, then a smaller mur that t
 bars on a violet-to-blue gradient, in the macOS app-icon shape: an 824 pt rounded square
 ("squircle") centered on a 1024 pt canvas with a soft shadow.
 
-The app draws the same heights (Sources/MurmurCore/Brand.swift); keep them in sync.
+The heights live in Sources/MurmurCore/Brand.swift, which the app draws too; scripts/brand.py reads
+them for every image script.
 
-    pip install pillow numpy
+    pip install -r scripts/requirements.txt         # Pillow and NumPy
     python3 scripts/make-icon.py                    # the built-in "murmur" shape
     python3 scripts/make-icon.py --from murmur.wav  # measure a recording instead (16-bit PCM WAV)
 
@@ -22,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+from brand import HEIGHTS
 
 ROOT = Path(__file__).resolve().parent.parent
 SS = 4                      # supersampling for smooth edges
@@ -51,10 +54,8 @@ def gradient(size: int) -> Image.Image:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
 
 
-# "murmur" as spoken by espeak-ng (en-us, 120 wpm), measured by word_heights() below.
-HEIGHTS = [0.19, 0.24, 0.80, 1.00, 0.80, 0.69, 0.56, 0.19, 0.16, 0.69, 0.67, 0.58, 0.42]
-
-
+# Brand.swift's heights are "murmur" as spoken by espeak-ng (en-us, 120 wpm), measured by
+# word_heights() below.
 def word_heights(path: str, bars: int = 13, gamma: float = 0.75, floor: float = 0.16) -> list:
     """Loudness of a spoken word in `bars` equal slices, scaled to floor...1."""
     with wave.open(path) as w:
@@ -169,7 +170,7 @@ def main() -> None:
     heights = HEIGHTS
     if args.source:
         heights = word_heights(args.source)
-        print("Heights (copy into HEIGHTS here and in Sources/Murmur/MenuBarIcon.swift):", heights)
+        print("Heights (copy into barHeights in Sources/MurmurCore/Brand.swift):", heights)
     image = icon(heights)
     resources = ROOT / "Resources"
     image.save(resources / "AppIcon.png")

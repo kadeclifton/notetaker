@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Fails if a Markdown file links to a file or #heading in this repository that does not exist."""
+"""Fails if a Markdown file links to a file or #heading in this repository that does not exist.
+
+A link that climbs out of the repository is a page of the repository on GitHub, such as
+../../releases/latest in the README. GitHub resolves it from /<owner>/<repo>/blob/<branch>/, so it
+has to climb exactly two levels above the repository root and name one of the pages below. That way
+the docs never spell out the owner, and a fork's links point at the fork.
+"""
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+GITHUB_PAGES = {"actions", "discussions", "issues", "pulls", "releases", "security", "wiki"}
 
 
 def anchors(text: str) -> set[str]:
@@ -20,6 +28,14 @@ def main() -> int:
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
             path, _, fragment = target.partition("#")
+            if path:
+                relative = pathlib.PurePath(os.path.relpath(os.path.normpath(md.parent / path), ROOT))
+                if relative.parts[:1] == ("..",):
+                    if relative.parts[:2] != ("..", "..") or len(relative.parts) < 3 \
+                            or relative.parts[2] not in GITHUB_PAGES:
+                        broken.append(f"{md.relative_to(ROOT)}: {target} (outside the repository, and not "
+                                      f"one of its GitHub pages: ../../<{'|'.join(sorted(GITHUB_PAGES))}> from the root)")
+                    continue
             file = (md.parent / path).resolve() if path else md.resolve()
             if not file.exists():
                 broken.append(f"{md.relative_to(ROOT)}: {target} (no such file)")

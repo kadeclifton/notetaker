@@ -37,7 +37,6 @@ final class HotkeyMonitor: @unchecked Sendable {
     }
 
     /// Installs the event tap. Returns false if macOS refused (permission not granted yet).
-    @discardableResult
     func start(spec: HotkeySpec) -> Bool {
         stop()
         let context = TapContext(spec: spec, emit: { [weak self] input, time in
@@ -63,8 +62,12 @@ final class HotkeyMonitor: @unchecked Sendable {
     }
 }
 
-/// One installed tap and the state it owns. Everything except `stop()` runs on the tap's thread.
+/// One installed tap and the state it owns. Everything except `stop()` and `setWatchKeys(_:)`, which
+/// the main thread calls, runs on the tap's thread.
 private final class TapContext: @unchecked Sendable {
+    /// Esc's virtual key code (Carbon's kVK_Escape).
+    private static let escapeKeyCode: Int64 = 0x35
+
     let spec: HotkeySpec
     private let emit: (DictationInput, TimeInterval) -> Void
     private let emitModifiers: (ShortcutModifiers) -> Void
@@ -217,7 +220,7 @@ private final class TapContext: @unchecked Sendable {
             if type == .keyDown {
                 // A lost key-up shows up as the flag missing on the next key press.
                 if hotkeyIsDown && !key.isDown(flags: flags) { setHotkey(down: false) }
-                if keyCode == 53 {
+                if keyCode == Self.escapeKeyCode {
                     send(.escape)
                 } else if hotkeyIsDown && !isRepeat {
                     send(.otherKeyDown)
@@ -227,7 +230,7 @@ private final class TapContext: @unchecked Sendable {
 
         case let .shortcut(code, modifiers, _):
             guard type == .keyDown || type == .keyUp else { return passThrough }
-            if keyCode == 53 {
+            if keyCode == Self.escapeKeyCode {
                 if type == .keyDown { send(.escape) }
                 return passThrough
             }

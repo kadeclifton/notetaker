@@ -1,6 +1,3 @@
-# Issues go through the forms above, which keeps drive-by spam out.
+# Issues go through the forms above, which keeps drive-by spam out. Security problems: see
+# SECURITY.md, which GitHub links from the issue chooser.
 blank_issues_enabled: false
-contact_links:
-  - name: Report a security problem privately
-    url: https://github.com/kadeclifton/notetaker/security/advisories/new
-    about: Please don't post security issues publicly.

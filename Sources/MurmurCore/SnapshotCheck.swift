@@ -1,7 +1,7 @@
 import Foundation
 
 /// Whether a screenshot shows anything. The screenshot tests (`Murmur --snapshots`) fail any
-/// window that drew nothing, like 0.2.5's Settings, which opened with its title and no content.
+/// window that drew nothing, such as a window that opens with its title bar and no content.
 ///
 /// "Something" means sharp edges: text, icons, controls and their borders. A plain background, a
 /// gradient, or the desktop blurred behind a sidebar has almost none, so those count as blank

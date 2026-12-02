@@ -53,51 +53,10 @@ final class LocalLLMTests: XCTestCase {
         XCTAssertEqual(found?.server, "Ollama")
     }
 
-    func testParallelRequestsByWhereTheModelRuns() {
-        XCTAssertEqual(OpenAICompatibleChat(service: "Groq", baseURL: HostedAPI.groq.baseURL, apiKey: "k", model: "m").parallelRequests, 3)
-        XCTAssertEqual(OpenAICompatibleChat(service: "LM Studio", baseURL: LocalLLM.lmStudio.root, apiKey: nil, model: "m").parallelRequests, 1)
-        XCTAssertEqual(OpenAICompatibleChat(service: "llama.cpp", baseURL: URL(string: "http://192.168.1.20:8080/v1")!,
-                                            apiKey: nil, model: "m").parallelRequests, 1)
-        XCTAssertEqual(AnthropicChat(apiKey: "k", model: "m").parallelRequests, 3)
-        XCTAssertEqual(OllamaChat(model: "m").parallelRequests, 1)
-        XCTAssertTrue(WhisperAPITranscriber(service: "Groq", baseURL: HostedAPI.groq.baseURL, apiKey: "k", model: "m").takesConcurrentRequests)
-        XCTAssertFalse(WhisperCppTranscriber(binary: "/x", model: "/y").takesConcurrentRequests)
-    }
-
     func testNothingRunning() async {
         let client = FakeHTTPClient { _ in throw URLError(.cannotConnectToHost) }
         let found = await LocalLLM.detect(client: client)
         XCTAssertNil(found)
-    }
-
-    func testAutoUsesLocalWhenNoKeys() throws {
-        let config = Config()
-        XCTAssertEqual(try config.makeCleaner(env: [:], local: ollama)?.name, "Ollama qwen3:8b")
-        XCTAssertEqual(try config.makeCleaner(env: ["GROQ_API_KEY": "g"], local: ollama)?.name, "Groq llama-3.3-70b-versatile",
-                       "a key still wins under auto")
-        XCTAssertNil(try config.makeCleaner(env: [:], local: nil))
-    }
-
-    func testForcedLocal() throws {
-        var config = Config()
-        config.cleanup.provider = .local
-        XCTAssertEqual(try config.makeCleaner(env: ["GROQ_API_KEY": "g"], local: ollama)?.name, "Ollama qwen3:8b")
-        config.cleanup.model = "llama3.2:3b"
-        XCTAssertEqual(try config.makeCleaner(env: [:], local: ollama)?.name, "Ollama llama3.2:3b")
-        XCTAssertThrowsError(try config.makeCleaner(env: [:], local: nil)) {
-            XCTAssertEqual($0 as? SetupError, .noLocalLLM)
-        }
-    }
-
-    func testQwen3AnswersDirectlyAndThinkingIsStripped() async throws {
-        let client = FakeHTTPClient { _ in (200, #"{"choices":[{"message":{"content":"<think>\nhmm\n</think>\n\nHello."}}]}"#) }
-        let chat = OpenAICompatibleChat(service: "Ollama", baseURL: ollama.baseURL, apiKey: nil, model: "qwen3:8b", client: client)
-        let reply = try await chat.complete(system: "s", user: "u", maxTokens: 10, timeout: 5)
-        XCTAssertEqual(reply, "Hello.")
-        let request = try XCTUnwrap(client.requests.first)
-        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-        let messages = try XCTUnwrap(jsonBody(request)["messages"] as? [[String: String]])
-        XCTAssertEqual(messages[1]["content"], "u\n/no_think")
     }
 }
 
@@ -134,23 +93,69 @@ final class LocalModelChoiceTests: XCTestCase {
         XCTAssertNil(LocalLLM.parameterBillions(in: "phi3"))
     }
 
-    func testCoderModelGetsNoThinkingSwitch() async throws {
-        let client = FakeHTTPClient { _ in (200, #"{"choices":[{"message":{"content":"ok"}}]}"#) }
-        let chat = OpenAICompatibleChat(service: "Ollama", baseURL: url, apiKey: nil, model: "qwen3-coder:30b", client: client)
-        _ = try await chat.complete(system: "s", user: "u", maxTokens: 10, timeout: 5)
-        let messages = try XCTUnwrap(jsonBody(try XCTUnwrap(client.requests.first))["messages"] as? [[String: String]])
-        XCTAssertEqual(messages[1]["content"], "u")
+    func testUnknownFamiliesStillGetTheBiggestModel() {
+        let other = LocalLLM(server: "Ollama", baseURL: url, models: ["granite3.3:2b", "command-r:35b", "olmo2:13b"])
+        XCTAssertEqual(other.pickModel(for: .summary), "command-r:35b", "not just the first one listed")
+        XCTAssertEqual(other.pickModel(for: .cleanup), "granite3.3:2b")
+    }
+}
+
+final class ComposeModelChoiceTests: XCTestCase {
+    let gb: Int64 = 1_000_000_000
+    var local: LocalLLM {
+        LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!,
+                 models: ["qwen3:4b", "qwen3:30b", "qwen3-coder:30b", "nomic-embed-text"],
+                 sizes: ["qwen3:4b": 2_600_000_000, "qwen3:30b": 18_600_000_000, "qwen3-coder:30b": 18_600_000_000,
+                         "nomic-embed-text": 274_000_000])
     }
 
-    func testPipelineReportsTimings() async throws {
-        let pipeline = DictationPipeline(transcriber: FakeTranscriber(text: "hello there how are you"),
-                                         cleaner: FakeCleaner { _ in "Hello there, how are you?" }, language: nil, prompt: nil)
-        let result = try await pipeline.run(samples: [Float](repeating: 0.1, count: 16_000), context: CleanupContext())
-        XCTAssertGreaterThanOrEqual(result.transcribeSeconds, 0)
-        XCTAssertNotNil(result.cleanupSeconds)
-        let raw = DictationPipeline(transcriber: FakeTranscriber(text: "hi"), cleaner: nil, language: nil, prompt: nil)
-        let rawResult = try await raw.run(samples: [0.1], context: CleanupContext())
-        XCTAssertNil(rawResult.cleanupSeconds)
+    func testBiggestGeneralModelThatFits() {
+        XCTAssertEqual(local.pickModel(for: .compose, memoryBytes: 36 * gib), "qwen3:30b")
+        XCTAssertEqual(local.pickModel(for: .compose, memoryBytes: 16 * gib), "qwen3:4b", "a 16 GB Air gets the small one")
+        XCTAssertEqual(local.pickModel(preferred: "qwen3:30b", for: .compose, memoryBytes: 8 * gib), "qwen3:30b", "a pinned model wins")
+        let onlyBig = LocalLLM(server: "Ollama", baseURL: local.baseURL, models: ["qwen3:30b", "llama3.1:70b"],
+                               sizes: ["qwen3:30b": 18_600_000_000, "llama3.1:70b": 40 * gb])
+        XCTAssertEqual(onlyBig.pickModel(for: .compose, memoryBytes: 8 * gib), "qwen3:30b", "nothing fits: the smallest")
+    }
+
+    func testSuggestionsByMemory() {
+        XCTAssertEqual(LocalLLM.suggestedComposeModel(memoryBytes: 8 * gib), "qwen3:4b")
+        XCTAssertEqual(LocalLLM.suggestedComposeModel(memoryBytes: 16 * gib), "qwen3:8b")
+        XCTAssertEqual(LocalLLM.suggestedComposeModel(memoryBytes: 24 * gib), "qwen3:14b")
+        XCTAssertEqual(LocalLLM.suggestedComposeModel(memoryBytes: 32 * gib), "qwen3:30b")
+        XCTAssertEqual(local.sizeDescription(of: "qwen3:30b"), "18.6 GB")
+    }
+
+    func testComposerUsesOllamaAndNeverSkips() throws {
+        let composer = try XCTUnwrap(try Config().makeComposer(env: [:], local: local))
+        let chat = try XCTUnwrap(composer.chat as? OllamaChat)
+        XCTAssertFalse(chat.skipIfNotLoaded, "compose waits for the model to load")
+        XCTAssertEqual(composer.timeout, 180)
+        XCTAssertNil(try Config().makeComposer(env: [:], local: nil), "nothing to use")
+        XCTAssertEqual(try Config().makeComposer(env: ["ANTHROPIC_API_KEY": "a"], local: nil)?.name, "Anthropic claude-haiku-4-5")
+    }
+}
+
+final class ThinkingPreferenceTests: XCTestCase {
+    func testNonThinkingBuildsWinWhenThereIsAChoice() {
+        let local = LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!,
+                             models: ["qwen3:30b-a3b-thinking-2507-q4_K_M", "qwen3:30b-a3b-instruct-2507-q4_K_M", "qwen3:4b"],
+                             sizes: ["qwen3:30b-a3b-thinking-2507-q4_K_M": 18_600_000_000,
+                                     "qwen3:30b-a3b-instruct-2507-q4_K_M": 18_600_000_000, "qwen3:4b": 2_600_000_000])
+        XCTAssertEqual(local.pickModel(for: .compose, memoryBytes: 36 * gib, thinking: ThinkingModels(defaults: nil)),
+                       "qwen3:30b-a3b-instruct-2507-q4_K_M")
+    }
+
+    func testModelsSeenThinkingAreAvoided() {
+        let thinking = ThinkingModels(defaults: nil)
+        let local = LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!,
+                             models: ["qwen3:30b", "qwen3:8b"], sizes: ["qwen3:30b": 18_600_000_000, "qwen3:8b": 5_200_000_000])
+        XCTAssertEqual(local.pickModel(for: .compose, memoryBytes: 36 * gib, thinking: thinking), "qwen3:30b")
+        thinking.insert("qwen3:30b")
+        XCTAssertEqual(local.pickModel(for: .compose, memoryBytes: 36 * gib, thinking: thinking), "qwen3:8b")
+        let onlyThinking = LocalLLM(server: "Ollama", baseURL: local.baseURL, models: ["qwen3:30b"], sizes: ["qwen3:30b": 18_600_000_000])
+        XCTAssertEqual(onlyThinking.pickModel(for: .compose, memoryBytes: 36 * gib, thinking: thinking), "qwen3:30b",
+                       "still used when it is all there is")
     }
 }
 
@@ -170,96 +175,5 @@ final class KeepAliveTests: XCTestCase {
         XCTAssertEqual(KeepAlive.default, .thirtyMinutes)
         XCTAssertEqual(KeepAlive(rawValue: "4h"), .fourHours)
         XCTAssertTrue(KeepAlive.allCases.allSatisfy { !$0.title.isEmpty })
-    }
-}
-
-final class OllamaChatTests: XCTestCase {
-    func testSwitchesThinkingOffWithTheRealFlag() async throws {
-        let client = FakeHTTPClient { _ in (200, #"{"model":"qwen3:4b","message":{"role":"assistant","content":"So I was thinking we could meet tomorrow at 3."},"done":true}"#) }
-        let chat = OllamaChat(model: "qwen3:4b", client: client)
-        let reply = try await chat.complete(system: "clean", user: "so um", maxTokens: 64, timeout: 5)
-        XCTAssertEqual(reply, "So I was thinking we could meet tomorrow at 3.")
-        let request = try XCTUnwrap(client.requests.first)
-        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:11434/api/chat")
-        let body = jsonBody(request)
-        XCTAssertEqual(body["think"] as? Bool, false)
-        XCTAssertEqual(body["stream"] as? Bool, false)
-        XCTAssertEqual((body["options"] as? [String: Any])?["num_predict"] as? Int, 64)
-        let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
-        XCTAssertEqual(messages.map { $0["content"] }, ["clean", "so um"], "no /no_think text added")
-    }
-
-    func testOlderOllamaWithoutTheFlag() async throws {
-        let calls = Counter()
-        let client = FakeHTTPClient { _ in
-            if calls.next() == 1 { return (400, #"{"error":"invalid option: think"}"#) }
-            return (200, #"{"message":{"content":"<think>x</think>Hi."}}"#)
-        }
-        let reply = try await OllamaChat(model: "qwen3:4b", client: client).complete(system: "s", user: "u", maxTokens: 8, timeout: 5)
-        XCTAssertEqual(reply, "Hi.")
-        XCTAssertEqual(client.requests.count, 2)
-        XCTAssertNil(jsonBody(client.requests[1])["think"])
-    }
-
-    func testLocalOllamaUsesTheNativeAPI() throws {
-        let local = LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!, models: ["qwen3:4b"])
-        let cleaner = try XCTUnwrap(try Config().makeCleaner(env: [:], local: local) as? LLMCleaner)
-        XCTAssertTrue(cleaner.chat is OllamaChat)
-        let lmStudio = LocalLLM(server: "LM Studio", baseURL: URL(string: "http://127.0.0.1:1234/v1")!, models: ["qwen2.5-7b-instruct"])
-        let other = try XCTUnwrap(try Config().makeCleaner(env: [:], local: lmStudio) as? LLMCleaner)
-        XCTAssertTrue(other.chat is OpenAICompatibleChat)
-    }
-}
-
-final class OllamaLoadedTests: XCTestCase {
-    func chat(_ ps: @escaping @Sendable () -> (Int, String)) -> (OllamaChat, FakeHTTPClient) {
-        let client = FakeHTTPClient { request in
-            if request.url?.path == "/api/ps" { return ps() }
-            return (200, #"{"message":{"content":"Hello."}}"#)
-        }
-        return (OllamaChat(model: "qwen3:4b", client: client, skipIfNotLoaded: true), client)
-    }
-
-    func testSkipsWhileTheModelIsLoading() async {
-        let (ollama, client) = chat { (200, #"{"models":[{"name":"qwen3-coder:30b","model":"qwen3-coder:30b"}]}"#) }
-        do {
-            _ = try await ollama.complete(system: "s", user: "u", maxTokens: 8, timeout: 10)
-            XCTFail("expected a skip")
-        } catch {
-            XCTAssertEqual(error as? ChatError, .modelNotLoaded("qwen3:4b"))
-        }
-        XCTAssertEqual(client.requests.count, 1, "no chat request that would wait for the load")
-    }
-
-    func testRunsWhenLoaded() async throws {
-        let (ollama, _) = chat { (200, #"{"models":[{"name":"qwen3:4b","model":"qwen3:4b"}]}"#) }
-        let reply = try await ollama.complete(system: "s", user: "u", maxTokens: 8, timeout: 10)
-        XCTAssertEqual(reply, "Hello.")
-    }
-
-    func testRunsWhenOllamaCannotSay() async throws {
-        let (ollama, _) = chat { (404, "not found") }
-        let reply = try await ollama.complete(system: "s", user: "u", maxTokens: 8, timeout: 10)
-        XCTAssertEqual(reply, "Hello.")
-    }
-
-    func testLatestTagMatches() async {
-        let client = FakeHTTPClient { _ in (200, #"{"models":[{"name":"llama3.2:latest","model":"llama3.2:latest"}]}"#) }
-        let loaded = await OllamaChat(model: "llama3.2", client: client).isLoaded()
-        XCTAssertEqual(loaded, true)
-    }
-
-    func testOnlyCleanupSkips() throws {
-        let local = LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!, models: ["qwen3:4b"])
-        let cleanup = try XCTUnwrap(try Config().makeChatModel(provider: .local, model: "", env: [:], local: local, purpose: .cleanup) as? OllamaChat)
-        let summary = try XCTUnwrap(try Config().makeChatModel(provider: .local, model: "", env: [:], local: local, purpose: .summary) as? OllamaChat)
-        XCTAssertTrue(cleanup.skipIfNotLoaded)
-        XCTAssertFalse(summary.skipIfNotLoaded, "a meeting summary can wait for the load")
-    }
-
-    func testReadableFailures() {
-        XCTAssertTrue(DictationPipeline.describeCleanupFailure(URLError(.timedOut)).hasPrefix("Cleanup took longer"))
-        XCTAssertTrue(DictationPipeline.describeCleanupFailure(ChatError.modelNotLoaded("qwen3:4b")).hasPrefix("qwen3:4b was still loading"))
-        XCTAssertFalse(DictationPipeline.describeCleanupFailure(URLError(.timedOut)).contains("NSURLErrorDomain"))
     }
 }

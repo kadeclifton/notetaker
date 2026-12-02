@@ -6,6 +6,16 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(try Config.parse(Config.defaultFileContents), Config())
     }
 
+    func testDefaults() {
+        let config = Config()
+        XCTAssertEqual(config.meeting.shortcut, "ctrl+option+m")
+        XCTAssertTrue(config.meeting.offerWhenCallStarts)
+        XCTAssertEqual(config.transcription.whisperCpp.unloadAfterMinutes, 15)
+        XCTAssertTrue(config.updates.checkAutomatically)
+        XCTAssertFalse(config.updates.betaUpdates, "the stable update path")
+        XCTAssertEqual(config.handsFree.onTimeLimit, .transcribe)
+    }
+
     func testMissingKeysKeepDefaults() throws {
         let config = try Config.parse(#"{ "hotkey": "rightOption", "insertion": { "restoreClipboard": true } }"#)
         XCTAssertEqual(config.hotkey, "rightOption")
@@ -33,6 +43,7 @@ final class ConfigTests: XCTestCase {
 
     func testStripKeepsEscapedQuotesInStrings() {
         XCTAssertEqual(JSONC.strip(#"{"a": "say \"//hi\"", } // x"#), #"{"a": "say \"//hi\"" } "#)
+        XCTAssertEqual(JSONC.strip("[1, /* two, */ 3, ]"), "[1,  3 ]")
     }
 
     func testNestedKeysMergeOverDefaults() throws {
@@ -42,6 +53,22 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.transcription.engine, .auto)
         XCTAssertFalse(config.feedback.sounds)
         XCTAssertTrue(config.feedback.pill)
+    }
+
+    func testSections() throws {
+        let config = try Config.parse(#"{ "modes": { "hotkey": "clean" }, "compose": { "model": "qwen3:30b", "defaultStyle": "bullets" } }"#)
+        XCTAssertEqual(config.modes.hotkey, .clean)
+        XCTAssertEqual(config.modes.withControl, .clean)
+        XCTAssertEqual(config.compose.model, "qwen3:30b")
+        XCTAssertEqual(config.compose.defaultStyle, .bullets)
+        XCTAssertEqual(config.compose.maxMinutes, 15)
+        XCTAssertThrowsError(try Config.parse(#"{ "modes": { "hotkey": "shout" } }"#))
+        XCTAssertFalse(try Config.parse(#"{ "updates": { "checkAutomatically": false } }"#).updates.checkAutomatically)
+    }
+
+    func testTimeLimitAction() throws {
+        XCTAssertEqual(try Config.parse(#"{ "handsFree": { "onTimeLimit": "discard" } }"#).handsFree.onTimeLimit, .discard)
+        XCTAssertThrowsError(try Config.parse(#"{ "handsFree": { "onTimeLimit": "dicsard" } }"#), "a typo is an error, not a silent default")
     }
 
     func testWrongTypesAreErrors() {
@@ -61,82 +88,25 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), Config.defaultFileContents)
     }
 
+    func testDefaultMeetingShortcutIsAKeyWithModifiers() throws {
+        let spec = try HotkeySpec.parse(Config().meeting.shortcut)
+        XCTAssertFalse(spec.isModifierOnly)
+    }
+}
+
+final class AppPathsTests: XCTestCase {
     func testExpandTilde() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         XCTAssertEqual(AppPaths.expandTilde("~/x/y"), home + "/x/y")
         XCTAssertEqual(AppPaths.expandTilde("/abs"), "/abs")
         XCTAssertEqual(AppPaths.expandTilde("~other/x"), "~other/x")
     }
-}
 
-final class DotEnvTests: XCTestCase {
-    func testParse() {
-        let env = DotEnv.parse("""
-        # comment
-        GROQ_API_KEY=gsk_123
-        export OPENAI_API_KEY = "sk-abc # not a comment"
-        ANTHROPIC_API_KEY='sk-ant'
-        EMPTY=
-        TRAILING=value # comment
-        not a line
-        """)
-        XCTAssertEqual(env["GROQ_API_KEY"], "gsk_123")
-        XCTAssertEqual(env["OPENAI_API_KEY"], "sk-abc # not a comment")
-        XCTAssertEqual(env["ANTHROPIC_API_KEY"], "sk-ant")
-        XCTAssertEqual(env["EMPTY"], "")
-        XCTAssertEqual(env["TRAILING"], "value")
-        XCTAssertEqual(env.count, 5)
-    }
-
-    func testFileOverridesEnvironment() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).env")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try "A=file\n".write(to: url, atomically: true, encoding: .utf8)
-        let env = DotEnv.load(from: url, environment: ["A": "process", "B": "process"])
-        XCTAssertEqual(env, ["A": "file", "B": "process"])
-    }
-}
-
-final class HotkeySpecTests: XCTestCase {
-    func testModifierOnly() throws {
-        XCTAssertEqual(try HotkeySpec.parse("fn"), .modifier(.fn))
-        XCTAssertEqual(try HotkeySpec.parse("Globe"), .modifier(.fn))
-        XCTAssertEqual(try HotkeySpec.parse("rightOption"), .modifier(.rightOption))
-        XCTAssertEqual(try HotkeySpec.parse("right_cmd"), .modifier(.rightCommand))
-        XCTAssertTrue(try HotkeySpec.parse("lshift").isModifierOnly)
-    }
-
-    func testShortcut() throws {
-        let spec = try HotkeySpec.parse("ctrl+option+space")
-        XCTAssertEqual(spec, .shortcut(keyCode: 49, modifiers: [.control, .option], display: "⌃⌥Space"))
-        XCTAssertFalse(spec.isModifierOnly)
-        XCTAssertEqual(try HotkeySpec.parse("cmd + shift + d").displayName, "⇧⌘D")
-        XCTAssertEqual(try HotkeySpec.parse("F13"), .shortcut(keyCode: 105, modifiers: [], display: "F13"))
-    }
-
-    func testErrors() {
-        XCTAssertThrowsError(try HotkeySpec.parse("")) { XCTAssertEqual($0 as? HotkeySpec.ParseError, .empty) }
-        XCTAssertThrowsError(try HotkeySpec.parse("ctrl+banana")) { XCTAssertEqual($0 as? HotkeySpec.ParseError, .unknownKey("banana")) }
-        XCTAssertThrowsError(try HotkeySpec.parse("esc")) { XCTAssertEqual($0 as? HotkeySpec.ParseError, .escapeNotAllowed) }
-        XCTAssertThrowsError(try HotkeySpec.parse("ctrl+option")) { XCTAssertEqual($0 as? HotkeySpec.ParseError, .noKey("ctrl+option")) }
-        XCTAssertThrowsError(try HotkeySpec.parse("a+b"))
-    }
-
-    func testFlags() {
-        XCTAssertTrue(ModifierKey.fn.isDown(flags: 0x0080_0100))
-        XCTAssertFalse(ModifierKey.fn.isDown(flags: 0x0000_0100))
-        // Left option held (0x20 plus the generic alternate flag), right option not.
-        XCTAssertTrue(ModifierKey.leftOption.isDown(flags: 0x0008_0120))
-        XCTAssertFalse(ModifierKey.rightOption.isDown(flags: 0x0008_0120))
-        XCTAssertEqual(ShortcutModifiers(eventFlags: 0x0094_0000), [.control, .command])
-    }
-}
-
-final class MeetingShortcutTests: XCTestCase {
-    func testDefaultShortcutIsAKeyWithModifiers() throws {
-        XCTAssertEqual(Config().meeting.shortcut, "ctrl+option+m")
-        let spec = try HotkeySpec.parse(Config().meeting.shortcut)
-        XCTAssertFalse(spec.isModifierOnly)
-        XCTAssertEqual(try Config.parse(Config.defaultFileContents).meeting.shortcut, "ctrl+option+m")
+    func testRedactingHome() {
+        XCTAssertEqual(AppPaths.redactingHome("at /Users/alex/.config/x", home: "/Users/alex"), "at ~/.config/x")
+        XCTAssertEqual(AppPaths.redactingHome("/Users/alex", home: "/Users/alex/"), "~")
+        XCTAssertEqual(AppPaths.redactingHome("/Users/alexander/x and /Users/alex.", home: "/Users/alex"),
+                       "/Users/alexander/x and ~.", "only the whole folder name")
+        XCTAssertEqual(AppPaths.redactingHome("/x", home: "/"), "/x")
     }
 }

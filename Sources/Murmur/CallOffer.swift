@@ -19,8 +19,8 @@ final class CallWatcher {
     var onStopMeeting: (() -> Void)?
     var onNeverOfferStop: (() -> Void)?
 
-    private enum Offer { case start, stop }
-    private var showing: Offer?
+    /// The banner on screen, if any: an offer to start notes or to stop them.
+    private var showing: CallOfferContent.Kind?
     private var endDetector = CallEndDetector()
     private var meetingTimer: Timer?
 
@@ -41,12 +41,7 @@ final class CallWatcher {
         let others = AudioDevices.otherAppsUsingInput()
         if others == true, showing == .stop { dismiss() }
         if endDetector.update(othersUsingMic: others, sinceSpeech: since) {
-            present(.stop, CallOfferContent(
-                kind: .stop,
-                title: others == false ? "The call seems to be over" : "Nobody has spoken for a while",
-                message: "Stop the meeting notes now and Murmur writes the summary.",
-                primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again",
-                icon: NSApp.applicationIconImage),
+            present(CallOfferContent.stop(callOver: others == false, icon: NSApp.applicationIconImage),
                     accept: { [weak self] in self?.onStopMeeting?() },
                     neverAction: { [weak self] in self?.onNeverOfferStop?() })
         }
@@ -117,7 +112,7 @@ final class CallWatcher {
         if let app = offer {
             // The same app the detector named: the first running one it knows, frontmost first.
             let bundleID = apps.first { CallDetector.meetingApps[$0] != nil }
-            present(.start, CallOfferContent.start(app: app, icon: bundleID.flatMap(Self.icon(bundleID:))),
+            present(CallOfferContent.start(app: app, icon: bundleID.flatMap(Self.icon(bundleID:))),
                     accept: { [weak self] in self?.onAccept?() },
                     neverAction: { [weak self] in self?.onNeverAsk?() })
         }
@@ -129,14 +124,16 @@ final class CallWatcher {
     }
 
     /// Slides in at the top right, where notifications appear. It never takes focus, so the call
-    /// app keeps the keyboard. An offer to start leaves after 45 s unless the pointer is on it; an
-    /// offer to stop stays until answered, as the summary is worth not missing.
-    private func present(_ kind: Offer, _ content: CallOfferContent,
+    /// app keeps the keyboard. An offer to start leaves after 45 s, or 10 s after the pointer
+    /// leaves it, and stays while the pointer is on it; an offer to stop stays until answered, as
+    /// the summary is worth not missing.
+    private func present(_ content: CallOfferContent,
                          accept: @escaping () -> Void, neverAction: @escaping () -> Void) {
         dismiss()
-        let panel = BannerPanel(contentRect: NSRect(x: 0, y: 0, width: CallOfferView.width, height: 120),
-                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        // Clicks reach the buttons, but the call app keeps the keyboard.
+        let panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: CallOfferView.width, height: 120),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Clicks reach the buttons, but the call app keeps the keyboard: the panel becomes key
+        // only if a control needs it, and buttons alone never do.
         panel.becomesKeyOnlyIfNeeded = true
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -147,7 +144,7 @@ final class CallWatcher {
         panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let lifetime: TimeInterval? = kind == .start ? 45 : nil
+        let lifetime: TimeInterval? = content.kind == .start ? 45 : nil
         let view = CallOfferView(content: content,
                                  accept: { [weak self] in self?.dismiss(); accept() },
                                  later: { [weak self] in self?.dismiss() },
@@ -178,14 +175,10 @@ final class CallWatcher {
             panel.orderFrontRegardless()
         }
         self.panel = panel
-        showing = kind
+        showing = content.kind
         if let lifetime { scheduleClose(after: lifetime) }
         // The banner never takes focus, so VoiceOver users hear it instead.
-        if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                 userInfo: [.announcement: "Murmur: \(content.title) \(content.message)",
-                                            .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        }
+        VoiceOverAnnouncer.announce("Murmur: \(content.title) \(content.message)")
     }
 
     private func scheduleClose(after seconds: TimeInterval) {
@@ -195,11 +188,16 @@ final class CallWatcher {
         }
     }
 
-    /// The pointer on the banner: you are reading it, so it waits for your answer.
+    /// The pointer on an offer to start: you are reading it, so it waits for your answer. Once the
+    /// pointer leaves, it goes away by itself again a little later.
     private func holdOpen(_ inside: Bool) {
-        guard inside, showing == .start else { return }
-        closeTimer?.invalidate()
-        closeTimer = nil
+        guard showing == .start else { return }
+        if inside {
+            closeTimer?.invalidate()
+            closeTimer = nil
+        } else {
+            scheduleClose(after: 10)
+        }
     }
 
     func dismiss() {
@@ -229,6 +227,15 @@ struct CallOfferContent {
                                 message: "\(named) is using the microphone. Murmur can transcribe the call and write a summary when it ends.",
                                 primary: "Take Notes", secondary: "Not Now", never: "Don't Ask Again", icon: icon)
     }
+
+    /// While notes are taken: the call app let go of the microphone (`callOver`), or nobody has
+    /// spoken for a while.
+    static func stop(callOver: Bool, icon: NSImage?) -> CallOfferContent {
+        CallOfferContent(kind: .stop,
+                         title: callOver ? "The call seems to be over" : "Nobody has spoken for a while",
+                         message: "Stop the meeting notes now and Murmur writes the summary.",
+                         primary: "Stop and Summarize", secondary: "Keep Recording", never: "Don't Ask Again", icon: icon)
+    }
 }
 
 /// A banner like a notification: the call app's icon with Murmur's bars on it, the question, and
@@ -257,7 +264,7 @@ struct CallOfferView: View {
                         Label("Let the others know you're taking notes.", systemImage: "person.2")
                             .themeFont(.caption)
                             .foregroundStyle(Theme.secondaryText)
-                            .padding(.top, 2)
+                            .padding(.top, Theme.Space.xxs)
                     }
                     Button(content.never, action: neverAction)
                         .buttonStyle(.link)
@@ -267,10 +274,12 @@ struct CallOfferView: View {
                 }
                 Spacer(minLength: 0)
                 Button(action: later) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 22, height: 22)
+                    Image(systemName: "xmark")
+                        .font(.system(size: (9 * textScale).rounded(), weight: .bold))
+                        .frame(width: closeSide, height: closeSide)
                         .background(Circle().fill(Theme.fillCard))
                 }
-                .buttonStyle(RowButtonStyle(cornerRadius: 11))
+                .buttonStyle(RowButtonStyle(cornerRadius: closeSide / 2))
                 .foregroundStyle(Theme.secondaryText)
                 .help("Close")
                 .accessibilityLabel("Close")
@@ -285,20 +294,19 @@ struct CallOfferView: View {
                     .tint(content.kind == .stop ? Theme.destructive : Theme.accent)
                     .fixedSize()
             }
-            .padding(.leading, 36 + Theme.Space.m)
+            // Lined up with the text, past the icon.
+            .padding(.leading, CallOfferIcon.size + Theme.Space.m)
         }
         .padding(Theme.Space.l)
         .frame(width: Self.width * textScale)
-        .panelSurface(cornerRadius: Theme.Radius.panel, material: .popover)
+        .panelSurface(material: .popover)
         .onHover(perform: hovering)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(content.title)
     }
-}
 
-/// Can take the keyboard if a control needs it; buttons alone never make it.
-private final class BannerPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// The close button's circle, growing with the text size.
+    private var closeSide: CGFloat { (22 * textScale).rounded() }
 }
 
 /// The call app's icon with Murmur's mark in a corner, or Murmur's own icon.
@@ -306,12 +314,14 @@ private struct CallOfferIcon: View {
     let icon: NSImage?
     let kind: CallOfferContent.Kind
 
+    static let size: CGFloat = 36
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if let icon {
-                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 36, height: 36)
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: Self.size, height: Self.size)
             } else {
-                IconTile(symbol: "waveform", color: Theme.accent, size: 36)
+                IconTile(symbol: "waveform", color: Theme.accent, size: Self.size)
             }
             if kind == .start {
                 Circle()
@@ -322,7 +332,7 @@ private struct CallOfferIcon: View {
                     .offset(x: 4, y: 4)
             }
         }
-        .frame(width: 36, height: 36)
+        .frame(width: Self.size, height: Self.size)
         .accessibilityHidden(true)
     }
 }

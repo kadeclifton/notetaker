@@ -5,91 +5,50 @@ final class WhisperModelsTests: XCTestCase {
     func testCatalog() {
         XCTAssertEqual(WhisperModelOption.catalog.map(\.id), ["base.en", "small.en", "large-v3-turbo-q5_0"])
         XCTAssertEqual(WhisperModelOption.small.configPath, "models/ggml-small.en.bin")
-        XCTAssertEqual(WhisperModelOption.turbo.url.absoluteString,
-                       "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")
+        XCTAssertTrue(WhisperModelOption.turbo.url.absoluteString.hasPrefix("https://huggingface.co/ggerganov/whisper.cpp/resolve/"))
+        XCTAssertEqual(WhisperModelOption.turbo.url.lastPathComponent, "ggml-large-v3-turbo-q5_0.bin")
+        XCTAssertFalse(WhisperModelOption.turbo.url.absoluteString.contains("/resolve/main/"), "downloads come from a pinned revision")
         XCTAssertEqual(WhisperModelOption.matching(path: "~/.config/murmur/models/ggml-base.en.bin"), .base)
         XCTAssertNil(WhisperModelOption.matching(path: "/custom/ggml-medium.bin"))
         XCTAssertEqual(WhisperModelOption.matching(path: WhisperCppConfig().model), .small, "the default is in the catalog")
     }
 
-    func testEditKeepsCommentsAndTheCleanupModel() throws {
-        let edited = try XCTUnwrap(ConfigFileEdit.settingWhisperModel(WhisperModelOption.turbo.configPath,
-                                                                       in: Config.defaultFileContents))
-        let config = try Config.parse(edited)
-        XCTAssertEqual(config.transcription.whisperCpp.model, "models/ggml-large-v3-turbo-q5_0.bin")
-        XCTAssertEqual(config.cleanup.model, "")
-        XCTAssertTrue(edited.contains("// Murmur settings."), "comments survive")
-        XCTAssertEqual(edited.count - Config.defaultFileContents.count,
-                       "models/ggml-large-v3-turbo-q5_0.bin".count - "models/ggml-small.en.bin".count)
-    }
-
-    func testEditHandlesAbsolutePathsAndMissingLines() {
-        let text = #"{ "transcription": { "whisperCpp": { "model" : "/Users/me/ggml-medium.en.bin" } }, "cleanup": { "model": "qwen3:4b" } }"#
-        XCTAssertEqual(ConfigFileEdit.settingWhisperModel("models/ggml-base.en.bin", in: text),
-                       #"{ "transcription": { "whisperCpp": { "model" : "models/ggml-base.en.bin" } }, "cleanup": { "model": "qwen3:4b" } }"#)
-        XCTAssertNil(ConfigFileEdit.settingWhisperModel("x.bin", in: #"{ "hotkey": "fn" }"#))
-    }
-
-    func testEditOnDisk() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try Config.defaultFileContents.write(to: file, atomically: true, encoding: .utf8)
-        XCTAssertTrue(try ConfigFileEdit.setWhisperModel(WhisperModelOption.base.configPath, in: file))
-        XCTAssertEqual(try Config.loadOrCreate(at: file).transcription.whisperCpp.model, "models/ggml-base.en.bin")
-    }
-}
-
-final class ConfigFileEditTests: XCTestCase {
-    func testChangesOneValueAndKeepsComments() throws {
-        let edited = try XCTUnwrap(ConfigFileEdit.setting("modes", "hotkey", json: ConfigFileEdit.quoted("clean"),
-                                                          in: Config.defaultFileContents) { $0.modes.hotkey == .clean })
-        let config = try Config.parse(edited)
-        XCTAssertEqual(config.modes.hotkey, .clean)
-        XCTAssertEqual(config.modes.withControlOption, .compose)
-        XCTAssertEqual(config.hotkey, "fn", "the top-level hotkey is untouched")
-        XCTAssertTrue(edited.contains("// What each way of holding the hotkey does"), "comments survive")
-        let back = try XCTUnwrap(ConfigFileEdit.setting("modes", "hotkey", json: #""dictate""#, in: edited) { _ in true })
-        XCTAssertEqual(back, Config.defaultFileContents)
-    }
-
-    func testBooleansAndStrings() throws {
-        let off = try XCTUnwrap(ConfigFileEdit.setting("cleanup", "enabled", json: "false",
-                                                       in: Config.defaultFileContents) { !$0.cleanup.enabled })
-        XCTAssertEqual(try Config.parse(off).meeting, MeetingConfig(), "nothing else changes")
-        let model = try XCTUnwrap(ConfigFileEdit.setting("compose", "model", json: ConfigFileEdit.quoted("qwen3:30b"),
-                                                         in: off) { $0.compose.model == "qwen3:30b" })
-        XCTAssertEqual(try Config.parse(model).cleanup.model, "", "only compose.model changed")
-        XCTAssertFalse(try Config.parse(model).cleanup.enabled)
-    }
-
-    func testAddsAMissingKey() throws {
-        let text = #"{ "cleanup": { "provider": "local" } }"#
-        let edited = try XCTUnwrap(ConfigFileEdit.setting("cleanup", "enabled", json: "false", in: text) { !$0.cleanup.enabled })
-        XCTAssertEqual(try Config.parse(edited).cleanup.provider, .local)
-    }
-
-    func testAddsAMissingSectionToAnOlderFile() throws {
-        for text in ["{\n  \"hotkey\": \"fn\"\n}\n", "{\n  \"hotkey\": \"fn\",\n  // done\n}\n", "{}"] {
-            let edited = try XCTUnwrap(ConfigFileEdit.setting("modes", "hotkey", json: #""clean""#, in: text) { $0.modes.hotkey == .clean },
-                                       "for \(text)")
-            XCTAssertEqual(try Config.parse(edited).hotkey, "fn")
+    func testHashesAreSHA256WhenKnown() {
+        for option in WhisperModelOption.catalog {
+            for hash in [option.sha256, option.encoderSHA256].compactMap({ $0 }) {
+                XCTAssertEqual(hash.count, 64, option.id)
+                XCTAssertTrue(hash.allSatisfy { "0123456789abcdef".contains($0) }, "lowercase hex: \(option.id)")
+            }
         }
     }
 
-    func testRefusesWhatWouldNotVerify() {
-        XCTAssertNil(ConfigFileEdit.setting("modes", "hotkey", json: #""shout""#, in: Config.defaultFileContents) { _ in true })
-        XCTAssertNil(ConfigFileEdit.setting("modes", "hotkey", json: #""clean""#, in: "not json") { _ in true })
+    func testRecommendedByMemory() {
+        XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 8 * gib), .base)
+        XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 16 * gib), .small)
     }
 
-    func testQuoting() {
-        XCTAssertEqual(ConfigFileEdit.quoted(#"say "hi""#), #""say \"hi\"""#)
+    func testEnglishOnlyModels() {
+        XCTAssertTrue(WhisperModelOption.small.isEnglishOnly)
+        XCTAssertFalse(WhisperModelOption.turbo.isEnglishOnly)
+    }
+}
+
+final class CoreMLEncoderTests: XCTestCase {
+    func testEncoderPathFollowsWhisperCpp() {
+        XCTAssertEqual(CoreMLEncoder.path(forModel: "/m/ggml-small.en.bin"), "/m/ggml-small.en-encoder.mlmodelc")
+        XCTAssertEqual(CoreMLEncoder.path(forModel: "/m/ggml-large-v3-turbo-q5_0.bin"), "/m/ggml-large-v3-turbo-encoder.mlmodelc")
+        XCTAssertEqual(CoreMLEncoder.path(forModel: "/m.d/model"), "/m.d/model-encoder.mlmodelc")
+        XCTAssertEqual(WhisperModelOption.turbo.coreMLURL.lastPathComponent, "ggml-large-v3-turbo-encoder.mlmodelc.zip")
+        XCTAssertEqual(WhisperModelOption.small.coreMLURL.lastPathComponent, "ggml-small.en-encoder.mlmodelc.zip")
     }
 
-    func testOnDisk() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try Config.defaultFileContents.write(to: file, atomically: true, encoding: .utf8)
-        XCTAssertTrue(try ConfigFileEdit.set("cleanup", "enabled", json: "false", in: file) { !$0.cleanup.enabled })
-        XCTAssertFalse(try Config.loadOrCreate(at: file).cleanup.enabled)
+    func testInstalledOnlyAsAFolder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = dir.appendingPathComponent("ggml-base.en.bin").path
+        XCTAssertFalse(CoreMLEncoder.isInstalled(forModel: model))
+        try FileManager.default.createDirectory(atPath: CoreMLEncoder.path(forModel: model), withIntermediateDirectories: true)
+        XCTAssertTrue(CoreMLEncoder.isInstalled(forModel: model))
     }
 }

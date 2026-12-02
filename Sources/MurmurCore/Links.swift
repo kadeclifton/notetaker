@@ -41,8 +41,11 @@ public enum MurmurLink: Equatable, Sendable {
         case .stopMeeting: path = "meeting/stop"
         case .meeting: path = "meeting"
         case let .library(meetings): path = meetings ? "library/meetings" : "library"
-        case let .settings(page): path = page.map { "settings/\($0)" } ?? "settings"
+        case let .settings(page):
+            let encoded = page?.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))
+            path = encoded.map { "settings/\($0)" } ?? "settings"
         }
+        // Every part is either fixed or percent-encoded, so the string always parses.
         return URL(string: "\(Self.scheme)://\(path)")!
     }
 }

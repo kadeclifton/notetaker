@@ -32,7 +32,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public var updated: Date
     public var wordsToday: Int
-    public var dictationsToday: Int
     public var minutesSavedToday: Double
     /// The last seven days, oldest first; today is last.
     public var week: [Day]
@@ -44,16 +43,13 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public static let fileName = "widget.json"
     /// The `Info.plist` key holding the app group both Murmur and its widget use. Release builds
-    /// set it to "<Team ID>.com.github.kadeclifton.murmur"; builds without a Developer ID have none.
+    /// set it to "<Team ID>.<bundle ID>"; builds without a Developer ID have none.
     public static let appGroupKey = "MurmurAppGroup"
 
-    public var wordsThisWeek: Int { week.reduce(0) { $0 + $1.words } }
-
-    public init(updated: Date, wordsToday: Int, dictationsToday: Int, minutesSavedToday: Double, week: [Day],
+    public init(updated: Date, wordsToday: Int, minutesSavedToday: Double, week: [Day],
                 lastMeeting: Meeting?, meetingStarted: Date?, hotkey: String) {
         self.updated = updated
         self.wordsToday = wordsToday
-        self.dictationsToday = dictationsToday
         self.minutesSavedToday = minutesSavedToday
         self.week = week
         self.lastMeeting = lastMeeting
@@ -64,12 +60,11 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public static func make(stats: UsageStats, lastMeeting: MeetingFile?, meetingStarted: Date?, hotkey: String,
                             now: Date = Date(), calendar: Calendar = .current) -> WidgetSnapshot {
         let today = stats.summary(lastDays: 1, now: now, calendar: calendar)
-        let week = (0..<7).reversed().map { offset -> Day in
-            let date = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: now)) ?? now
-            return Day(date: date, words: stats.summary(lastDays: 1, now: date, calendar: calendar).words)
+        let start = calendar.startOfDay(for: now)
+        let week = stats.wordsPerDay(last: 7, now: now, calendar: calendar).enumerated().map { index, words in
+            Day(date: calendar.date(byAdding: .day, value: index - 6, to: start) ?? start, words: words)
         }
-        return WidgetSnapshot(updated: now, wordsToday: today.words, dictationsToday: today.dictations,
-                              minutesSavedToday: today.minutesSaved, week: week,
+        return WidgetSnapshot(updated: now, wordsToday: today.words, minutesSavedToday: today.minutesSaved, week: week,
                               lastMeeting: lastMeeting.map(Meeting.init(file:)), meetingStarted: meetingStarted,
                               hotkey: hotkey)
     }
@@ -79,7 +74,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         guard !calendar.isDate(updated, inSameDayAs: now), now > updated else { return self }
         var copy = self
         copy.wordsToday = 0
-        copy.dictationsToday = 0
         copy.minutesSavedToday = 0
         let start = calendar.startOfDay(for: now)
         copy.week = (0..<7).reversed().map { offset in
@@ -98,7 +92,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             Day(date: calendar.date(byAdding: .day, value: index - 6, to: start) ?? start, words: count)
         }
         return WidgetSnapshot(
-            updated: now, wordsToday: 1180, dictationsToday: 37, minutesSavedToday: 21, week: week,
+            updated: now, wordsToday: 1180, minutesSavedToday: 21, week: week,
             lastMeeting: Meeting(title: "Weekly sync", date: now.addingTimeInterval(-3 * 3600),
                                  highlights: ["Launch moves to the 14th", "Beta goes to 40 customers first"],
                                  openActionItems: 3),
@@ -130,7 +124,7 @@ extension WidgetSnapshot.Meeting {
             case let .heading(_, text):
                 section = text.lowercased()
             case let .bullet(text, 0) where section.isEmpty || section == "summary":
-                highlights.append(Self.plain(text))
+                highlights.append(MarkdownBlocks.plainText(text))
             case .task(_, false, _):
                 open += 1
             default:
@@ -138,10 +132,5 @@ extension WidgetSnapshot.Meeting {
             }
         }
         self.init(title: file.title, date: file.date, highlights: Array(highlights.prefix(3)), openActionItems: open)
-    }
-
-    static func plain(_ text: String) -> String {
-        text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
-            .trimmingCharacters(in: .whitespaces)
     }
 }

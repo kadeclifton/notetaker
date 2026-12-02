@@ -34,6 +34,22 @@ final class StateMachineTests: XCTestCase {
         XCTAssertFalse(machine.isRecording)
     }
 
+    func testALateSecondPressIsAHoldEvenWithoutATick() {
+        _ = machine.handle(.hotkeyDown, at: 0)
+        XCTAssertEqual(machine.handle(.hotkeyUp, at: 0.1), [])
+        // The app was busy and no tick came to end the double-tap window.
+        XCTAssertEqual(machine.handle(.hotkeyDown, at: 0.6), [], "not hands-free: the microphone simply stays on")
+        XCTAssertEqual(machine.mode, .hold)
+        XCTAssertEqual(machine.handle(.hotkeyUp, at: 2), [.finishRecording(.released)])
+    }
+
+    func testTimeLimitSetting() {
+        var config = Config()
+        XCTAssertTrue(DictationStateMachine.Timing(config).transcribeOnTimeLimit)
+        config.handsFree.onTimeLimit = .discard
+        XCTAssertFalse(DictationStateMachine.Timing(config).transcribeOnTimeLimit)
+    }
+
     func testHandsFreeStopsAtTimeLimit() {
         _ = machine.handle(.hotkeyDown, at: 0)
         _ = machine.handle(.hotkeyUp, at: 0.1)
@@ -104,7 +120,7 @@ final class StateMachineTests: XCTestCase {
     func testTimingFromConfig() {
         var config = Config()
         config.handsFree.maxMinutes = 2
-        config.handsFree.onTimeLimit = "Discard"
+        config.handsFree.onTimeLimit = .discard
         config.timing.doubleTapWindowMs = 500
         let timing = DictationStateMachine.Timing(config)
         XCTAssertEqual(timing.maxDuration, 120)

@@ -35,6 +35,8 @@ public enum Theme {
     public static let recording = Color(nsColor: .systemRed)
     public static let ready = Color(nsColor: .systemGreen)
     public static let attention = Color(nsColor: .systemOrange)
+    /// Off, or busy with nothing to press: dictation switched off, a meeting wrapping up.
+    public static let inactive = Color(nsColor: .systemGray)
     /// The same states as text, at AA contrast.
     public static let recordingText = dynamic(light: rgb(186, 37, 28), dark: rgb(255, 108, 100),
                                               lightHC: rgb(145, 22, 16), darkHC: rgb(255, 150, 142))
@@ -43,6 +45,12 @@ public enum Theme {
     public static let attentionText = dynamic(light: rgb(158, 71, 0), dark: rgb(255, 170, 60),
                                               lightHC: rgb(120, 52, 0), darkHC: rgb(255, 200, 120))
     public static let errorText = recordingText
+    /// Violet and indigo as text, for colored tags such as Compose's styles, at AA contrast on
+    /// their own tinted fill.
+    public static let violetText = dynamic(light: rgb(98, 62, 214), dark: rgb(178, 160, 255),
+                                           lightHC: rgb(72, 40, 180), darkHC: rgb(205, 192, 255))
+    public static let indigoText = dynamic(light: rgb(76, 74, 200), dark: rgb(160, 158, 255),
+                                           lightHC: rgb(52, 50, 170), darkHC: rgb(195, 194, 255))
     /// Destructive and stop buttons: a red deep enough for white text (5.6:1).
     public static let destructive = dynamic(light: rgb(200, 40, 32), dark: rgb(200, 40, 32),
                                             lightHC: rgb(160, 24, 18), darkHC: rgb(160, 24, 18))
@@ -62,17 +70,16 @@ public enum Theme {
         LinearGradient(colors: [violet, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// Left to right, for wide marks such as the bars. Decoration only.
-    public static var sweep: LinearGradient {
-        LinearGradient(colors: [violet, sky], startPoint: .leading, endPoint: .trailing)
-    }
-
-    // MARK: Spacing (a 4-point grid)
+    // MARK: Spacing (a 4-point grid, with two half steps for dense places)
 
     public enum Space {
         public static let xxs: CGFloat = 2
         public static let xs: CGFloat = 4
+        /// Between xs and s: gaps in dense rows and between chips.
+        public static let xsPlus: CGFloat = 6
         public static let s: CGFloat = 8
+        /// Between s and m: the insets of tiles and banners.
+        public static let sPlus: CGFloat = 10
         public static let m: CGFloat = 12
         public static let l: CGFloat = 16
         public static let xl: CGFloat = 20
@@ -80,31 +87,10 @@ public enum Theme {
         public static let xxxl: CGFloat = 32
     }
 
-    // MARK: Type (macOS points at the default text size; 11 is the smallest for anything you read)
-    //
-    // In views use `.themeFont(.caption)`, which follows Settings → General → Text Size. These
-    // fixed fonts are for places outside that setting, such as the desktop widget.
-
-    public enum TypeScale {
-        public static let display = ThemeFont.display.font()
-        public static let pageTitle = ThemeFont.pageTitle.font()
-        public static let title = ThemeFont.title.font()
-        public static let section = ThemeFont.section.font()
-        public static let headline = ThemeFont.headline.font()
-        public static let body = ThemeFont.body.font()
-        public static let reading = ThemeFont.reading.font()
-        public static let callout = ThemeFont.callout.font()
-        public static let caption = ThemeFont.caption.font()
-        public static let captionStrong = ThemeFont.captionStrong.font()
-        public static let label = ThemeFont.label.font()
-        public static let key = ThemeFont.key.font()
-        public static let keyLarge = ThemeFont.keyLarge.font()
-    }
-
     // MARK: Shape
 
     public enum Radius {
-        /// Key caps, chips' inner marks.
+        /// Key caps, fields and small buttons.
         public static let small: CGFloat = 6
         /// Buttons, rows, fields.
         public static let control: CGFloat = 8
@@ -114,30 +100,15 @@ public enum Theme {
         public static let panel: CGFloat = 18
     }
 
-    // MARK: Elevation
-
-    public struct Shadow: Sendable {
-        public var opacity: Double
-        public var radius: CGFloat
-        public var y: CGFloat
-
-        /// A card resting on the window.
-        public static let card = Shadow(opacity: 0.06, radius: 2, y: 1)
-        /// Something lifted: a pressed-in tile's neighbors, the pill.
-        public static let raised = Shadow(opacity: 0.14, radius: 8, y: 3)
-        /// Floating over other apps: the banner, the panel (the window server draws theirs).
-        public static let floating = Shadow(opacity: 0.22, radius: 24, y: 10)
-    }
-
-    // MARK: Motion (all of it off with Reduce Motion)
+    // MARK: Motion (apply with `.motion(_:value:)`, which skips it with Reduce Motion)
 
     public enum Motion {
         /// Hover and press feedback.
         public static let quick = Animation.easeOut(duration: 0.12)
         /// Layout and state changes.
         public static let standard = Animation.spring(response: 0.3, dampingFraction: 0.86)
-        /// Things arriving: the pill, the banner.
-        public static let emphasized = Animation.spring(response: 0.36, dampingFraction: 0.78)
+        /// Things arriving, such as the pill.
+        public static let emphasized = Animation.spring(response: 0.32, dampingFraction: 0.78)
         /// Fades.
         public static let fade = Animation.easeInOut(duration: 0.2)
     }
@@ -169,8 +140,9 @@ public enum Theme {
     }
 }
 
-/// The type scale. Sizes are at the default text size; `.themeFont` multiplies them by the text
-/// size picked in Settings.
+/// The type scale, in macOS points at the default text size; 11 is the smallest for anything you
+/// read. In views use `.themeFont(.caption)`, which multiplies the size by the text size picked in
+/// Settings → General → Text Size.
 public enum ThemeFont: Sendable {
     /// Big numbers: today's words, the meeting clock.
     case display
@@ -253,10 +225,6 @@ public enum TextSize: String, CaseIterable, Sendable {
         case .larger: return "Larger"
         }
     }
-
-    public static var current: TextSize {
-        TextSize(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .standard
-    }
 }
 
 private struct TextScaleKey: EnvironmentKey {
@@ -307,11 +275,6 @@ private struct TextSizeRoot: ViewModifier {
 }
 
 extension View {
-    /// One of the theme's elevations.
-    public func shadow(_ token: Theme.Shadow) -> some View {
-        shadow(color: Color.black.opacity(token.opacity), radius: token.radius, x: 0, y: token.y)
-    }
-
     /// An animation that is skipped entirely with Reduce Motion.
     public func motion<V: Equatable>(_ animation: Animation, value: V) -> some View {
         modifier(ReducibleAnimation(animation: animation, value: value))
