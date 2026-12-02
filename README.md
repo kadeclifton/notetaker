@@ -11,7 +11,14 @@ appear at the cursor in whatever app you're using.
 **[Download Murmur for Mac](../../releases/latest)** · [Install guide](docs/INSTALL.md) ·
 [User guide](docs/USAGE.md) · [Privacy](PRIVACY.md)
 
-<!-- Screenshots go here: scripts/update-screenshots.sh writes them to docs/images. -->
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/menu-ready.png"><img src="docs/images/menu-ready.png" alt="Murmur's menu bar panel: dictation and meeting tiles, today's words, the mode keys and recent dictations" width="340"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/widget-medium.png"><img src="docs/images/widget-medium.png" alt="The desktop widget: today's words and time saved, and the last meeting's summary" width="344"></picture>
+</p>
+<p align="center">
+  <img src="docs/images/pill-hands-free-words.png" alt="The pill under the menu bar while dictating hands-free, with the words as they are heard" width="568">
+</p>
 
 ## What it does
 
@@ -32,6 +39,20 @@ appear at the cursor in whatever app you're using.
 - **Out of the way.** A menu bar panel like Control Center, a small pill under the menu bar while
   you talk, a desktop widget, and a Library of everything Compose wrote and every meeting. It works
   from the keyboard and with VoiceOver, and follows Increase Contrast and its own Text Size setting.
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/compose.png"><img src="docs/images/compose.png" alt="Compose: a spoken ramble written up as an email, with style chips and a preview to edit" width="420"></picture><br><sub><b>Compose</b> turns what you said into a finished email, message or list, in a preview you can edit.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/live-transcript.png"><img src="docs/images/live-transcript.png" alt="The live meeting transcript, with the recording clock and each speaker's turns" width="340"></picture><br><sub><b>Meeting Notes</b> transcribes the call as it goes, you on the right, everyone else on the left.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/library-meetings.png"><img src="docs/images/library-meetings.png" alt="The Library: a meeting's summary, decisions, action items and transcript" width="420"></picture><br><sub>The <b>Library</b> keeps every meeting's summary, decisions and action items, and everything Compose wrote.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/call-offer.png"><img src="docs/images/call-offer.png" alt="The banner that offers to take notes when a call starts" width="340"></picture><br><sub>When a call starts, Murmur <b>offers</b> to take notes. It never starts recording by itself.</sub></td>
+  </tr>
+</table>
+
+Screenshots come from the app's own screenshot tests (`scripts/update-screenshots.sh`), in your
+theme's appearance.
 
 ## How it's built
 
