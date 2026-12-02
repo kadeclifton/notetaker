@@ -306,6 +306,7 @@ public struct BrandBars: View {
     let fill: Fill
     let animating: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.animationsRunning) private var animationsRunning
 
     public init(height: CGFloat = 12, fill: Fill = .brand, animating: Bool = false) {
         self.height = height
@@ -323,7 +324,7 @@ public struct BrandBars: View {
     }
 
     public var body: some View {
-        let ripple = animating && !reduceMotion
+        let ripple = animating && !reduceMotion && animationsRunning
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !ripple)) { context in
             let time: Double = ripple ? context.date.timeIntervalSinceReferenceDate : 0
             Canvas { canvas, size in
@@ -357,6 +358,22 @@ public struct BrandBars: View {
         case let .color(color):
             canvas.fill(path, with: .color(color))
         }
+    }
+}
+// MARK: - Animations off screen
+
+private struct AnimationsRunningKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+public extension EnvironmentValues {
+    /// False while the view's window is off screen. Looping animations (the brand ripple, a
+    /// breathing light, typing dots, spinners) stop, so the hidden pill, the closed menu bar panel
+    /// and a closed meeting window cost nothing. SwiftUI keeps driving a looping animation in a
+    /// window that is not on screen, every frame, for as long as the view exists.
+    var animationsRunning: Bool {
+        get { self[AnimationsRunningKey.self] }
+        set { self[AnimationsRunningKey.self] = newValue }
     }
 }
 #endif

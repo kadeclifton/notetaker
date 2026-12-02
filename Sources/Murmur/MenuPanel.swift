@@ -129,6 +129,9 @@ struct MenuActions {
 @MainActor
 final class MenuModel: ObservableObject {
     @Published var state = MenuState()
+    /// Whether the panel is open. Its state is only refreshed while it is, so a closed panel can
+    /// still say "working"; its animations stop meanwhile.
+    @Published var isOpen = false
     /// The item the arrow keys are on, like a menu's highlighted item; nil until an arrow is pressed.
     @Published var highlighted: MenuItemID?
     /// The screen is too short for the whole panel: the middle scrolls above the pinned footer.
@@ -287,7 +290,7 @@ private struct TileContent<Lines: View>: View {
                 .frame(width: 30, height: 30)
                 .overlay {
                     if busy {
-                        ProgressView().controlSize(.small).accessibilityLabel("Working")
+                        Spinner().accessibilityLabel("Working")
                     } else {
                         Image(systemName: symbol)
                             .themeFont(.headline)
@@ -557,7 +560,7 @@ private struct UpdateBanner: View {
                     .focusRing(highlight == .update, radius: Theme.Radius.small)
                     .controlSize(.small)
             case .downloading, .installing:
-                ProgressView().controlSize(.small)
+                Spinner()
             case .none:
                 EmptyView()
             }
@@ -733,7 +736,8 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     /// The panel's natural size for the current state and text size, measured on its own: the
     /// window's fittingSize would report the smallest size SwiftUI allows, not the size it wants.
     private func naturalSize() -> NSSize {
-        let measure = NSHostingView(rootView: MenuPanelView(state: model.state, actions: MenuActions()).followsTextSize())
+        let measure = NSHostingView(rootView: MenuPanelView(state: model.state, actions: MenuActions()).followsTextSize()
+            .environment(\.animationsRunning, false))
         return measure.fittingSize
     }
 
@@ -764,6 +768,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.alphaValue = animate ? 0 : 1
+        model.isOpen = true
         panel.makeKeyAndOrderFront(nil)
         if animate {
             let panel = panel
@@ -799,6 +804,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         guard isOpen else { return }
         closedAt = Date()
         panel.orderOut(nil)
+        model.isOpen = false
         onClose?()
     }
 
@@ -818,6 +824,7 @@ struct MenuPanelRoot: View {
         .panelSurface()
         .followsTextSize()
         .environment(\.menuHighlight, model.highlighted)
+        .environment(\.animationsRunning, model.isOpen)
         // Like a menu: the pointer moving takes over from the arrow keys.
         .onContinuousHover { _ in
             if model.highlighted != nil { model.highlighted = nil }

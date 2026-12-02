@@ -123,10 +123,12 @@ struct TranscriptBubble: View {
 /// Three dots that rise in turn while the next piece is transcribed. Still with Reduce Motion.
 struct TypingIndicator: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.animationsRunning) private var running
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
-            let time: TimeInterval = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+        let still = reduceMotion || !running
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { timeline in
+            let time: TimeInterval = still ? 0 : timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { index in
                     let wave: Double = Self.wave(index: index, time: time)

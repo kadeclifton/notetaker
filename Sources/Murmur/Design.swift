@@ -137,14 +137,32 @@ private struct Breathing: ViewModifier {
     let dimmed: Double
     let duration: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.animationsRunning) private var running
     @State private var dim = false
+
+    private var breathes: Bool { running && !reduceMotion }
 
     func body(content: Content) -> some View {
         content
             // Full strength whenever Reduce Motion is on, even if it was turned on mid-breath.
             .opacity(dim && !reduceMotion ? dimmed : 1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: duration).repeatForever(autoreverses: true), value: dim)
-            .onAppear { if !reduceMotion { dim = true } }
+            .animation(breathes ? .easeInOut(duration: duration).repeatForever(autoreverses: true) : nil, value: dim)
+            // Setting `dim` without an animation is what ends the endless one.
+            .onAppear { dim = breathes }
+            .onChange(of: breathes) { dim = breathes }
+    }
+}
+
+/// A small spinner that stops while its window is off screen (see `animationsRunning`).
+struct Spinner: View {
+    @Environment(\.animationsRunning) private var running
+
+    var body: some View {
+        if running {
+            ProgressView().controlSize(.small)
+        } else {
+            Color.clear.frame(width: 16, height: 16)
+        }
     }
 }
 
