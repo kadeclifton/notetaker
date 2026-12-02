@@ -9,12 +9,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from brand import HEIGHTS, VIOLET
+
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = 660, 400
 APP_X, DROP_X, ICON_Y = 170, 490, 190
-# Same bars as the app icon: the envelope of the spoken word "murmur".
-HEIGHTS = [0.19, 0.24, 0.80, 1.00, 0.80, 0.69, 0.56, 0.19, 0.16, 0.69, 0.67, 0.58, 0.42]
-VIOLET = (108, 92, 231)
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/SFNS.ttf",

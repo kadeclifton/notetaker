@@ -4,11 +4,24 @@
 # linked statically so they need nothing from Homebrew. Output: build/whisper/bin.
 #
 #   scripts/build-whisper.sh                       # the pinned version
-#   WHISPER_CPP_VERSION=v1.9.2 scripts/build-whisper.sh
+#   WHISPER_CPP_VERSION=v1.9.3 WHISPER_CPP_COMMIT=<sha> scripts/build-whisper.sh
+#
+# The tag is pinned to its commit, because a tag can be moved and these binaries ship inside the
+# signed app. To update: change both values below (git ls-remote --tags
+# https://github.com/ggml-org/whisper.cpp shows the commit; for an annotated tag, the ^{} line),
+# and check THIRD_PARTY_NOTICES.md against the new version.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-VERSION="${WHISPER_CPP_VERSION:-v1.9.2}"
+PINNED_VERSION="v1.9.2"
+PINNED_COMMIT="306c88f4d1286aec1bf96e544632897886af5501"
+VERSION="${WHISPER_CPP_VERSION:-$PINNED_VERSION}"
+if [[ "$VERSION" == "$PINNED_VERSION" ]]; then
+    COMMIT="${WHISPER_CPP_COMMIT:-$PINNED_COMMIT}"
+else
+    COMMIT="${WHISPER_CPP_COMMIT:-}"
+    [[ -n "$COMMIT" ]] || echo "Note: building $VERSION without WHISPER_CPP_COMMIT, so the tag is not checked." >&2
+fi
 OUT="$PWD/build/whisper"
 SRC="$OUT/src"
 
@@ -20,6 +33,11 @@ fi
 rm -rf "$SRC" "$OUT/bin"
 mkdir -p "$OUT"
 git clone --quiet --depth 1 --branch "$VERSION" https://github.com/ggml-org/whisper.cpp "$SRC"
+if [[ -n "$COMMIT" && "$(git -C "$SRC" rev-parse HEAD)" != "$COMMIT" ]]; then
+    echo "whisper.cpp $VERSION is commit $(git -C "$SRC" rev-parse HEAD), not the pinned $COMMIT." >&2
+    echo "The tag has moved; check the change upstream before updating PINNED_COMMIT." >&2
+    exit 1
+fi
 
 # GGML_NATIVE=OFF: the runner may be a newer chip than yours; native code could crash on an M1.
 cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release \

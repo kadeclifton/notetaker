@@ -10,6 +10,13 @@ name: Release
 #   APPLE_APP_PASSWORD         an app-specific password from appleid.apple.com
 #   APPLE_TEAM_ID              your 10-character Team ID (developer.apple.com → Membership)
 # Without them the release is ad-hoc signed and needs the xattr step in docs/INSTALL.md.
+#
+# Optional repository variable (Settings → Secrets and variables → Actions → Variables):
+#   MURMUR_BUNDLE_ID           pins the bundle ID. Without it, scripts/build-app.sh derives it from
+#                              the repository owner, which changes if the repository moves.
+#
+# Third-party code (whisper.cpp's build, Homebrew) runs before the certificate is imported, so it
+# never has a signing key within reach. See docs/RELEASING.md.
 on:
   push:
     tags: ["v*"]
@@ -30,8 +37,23 @@ jobs:
           XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
           if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
           xcodebuild -version
+      - name: Check the changelog
+        # The release notes, and the What's New list the app shows before updating, come from the
+        # version's section in CHANGELOG.md. A pre-release (v0.3.1-beta.1) may go out without one.
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) echo "Pre-release: a changelog section is optional."; exit 0 ;; esac
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! awk -v version="$VERSION" '$1 == "##" && $2 == version { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no \"## $VERSION\" section. Add it (its bullets become the release notes and the app's What's New), then push the tag again."
+            exit 1
+          fi
       - name: Test
         run: swift test
+      - name: Build whisper.cpp with Core ML (shipped inside the app)
+        # Built fresh from the pinned commit for every release, not restored from CI's cache.
+        run: scripts/build-whisper.sh
+      - name: Install create-dmg
+        run: brew install create-dmg || echo "::warning::create-dmg did not install; the disk image will have no background."
       - name: Import the Developer ID certificate
         if: env.SIGNED == 'true'
         env:
@@ -77,18 +99,16 @@ jobs:
             fi
             exit 1
           fi
-          echo "Signing as $IDENTITY"
+          # The identity names the account holder; keep it, and the Team ID in it, out of the public log.
+          TEAM_ID="$(sed -E 's/.*\(([A-Z0-9]{10})\)$/\1/' <<<"$IDENTITY")"
+          echo "::add-mask::$IDENTITY"
+          echo "::add-mask::$TEAM_ID"
+          echo "Found the Developer ID signing identity."
           echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
-      - name: Cache whisper.cpp
-        uses: actions/cache@v6
-        with:
-          path: |
-            build/whisper/bin
-            build/whisper/VERSION
-          key: whisper-cpp-${{ hashFiles('scripts/build-whisper.sh') }}
-      - name: Build whisper.cpp with Core ML (shipped inside the app)
-        run: scripts/build-whisper.sh
       - name: Build the app
+        env:
+          # Empty unless the repository variable is set: then build-app.sh derives the bundle ID.
+          MURMUR_BUNDLE_ID: ${{ vars.MURMUR_BUNDLE_ID }}
         run: MURMUR_REQUIRE_WHISPER=1 MURMUR_VERSION="$GITHUB_REF_NAME" MURMUR_BUILD="$GITHUB_RUN_NUMBER" scripts/build-app.sh
       - name: Notarize the app
         if: env.SIGNED == 'true'
@@ -110,7 +130,6 @@ jobs:
             codesign -d --entitlements - build/Murmur.app 2>&1 | grep -q com.apple.security.device.audio-input
             # The widget reads what Murmur writes through their shared app group.
             GROUP="$(plutil -extract MurmurAppGroup raw build/Murmur.app/Contents/Info.plist)"
-            echo "App group: $GROUP"
             test "$(plutil -extract MurmurAppGroup raw "$APPEX/Contents/Info.plist")" = "$GROUP"
             codesign -d --entitlements - build/Murmur.app 2>&1 | grep -q "$GROUP"
             codesign -d --entitlements - "$APPEX" 2>&1 | grep -q "$GROUP"
@@ -125,9 +144,7 @@ jobs:
         run: ditto -c -k --keepParent build/Murmur.app "Murmur-$GITHUB_REF_NAME.zip"
       - name: Make the disk image
         # For first installs: opens as a window with the app and an Applications folder to drag it to.
-        run: |
-          brew install create-dmg || echo "::warning::create-dmg did not install; the disk image will have no background."
-          scripts/make-dmg.sh "Murmur-$GITHUB_REF_NAME.dmg"
+        run: scripts/make-dmg.sh "Murmur-$GITHUB_REF_NAME.dmg"
       - name: Notarize the disk image
         if: env.SIGNED == 'true'
         env:
@@ -137,6 +154,11 @@ jobs:
         run: |
           scripts/notarize.sh "Murmur-$GITHUB_REF_NAME.dmg"
           spctl --assess --type open --context context:primary-signature --verbose=2 "Murmur-$GITHUB_REF_NAME.dmg"
+      - name: Checksums
+        # After notarizing: stapling the ticket changes the disk image.
+        run: |
+          shasum -a 256 "Murmur-$GITHUB_REF_NAME.dmg" "Murmur-$GITHUB_REF_NAME.zip" > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -145,9 +167,10 @@ jobs:
           # Beta are offered it, and the Download link keeps pointing at the last release.
           PRERELEASE=""
           case "$GITHUB_REF_NAME" in *-*) PRERELEASE="--prerelease" ;; esac
-          # What's new (from CHANGELOG.md) above the install guide; the update menu shows the list.
+          # What's new (from CHANGELOG.md) above the install guide. The app reads that list back for
+          # its update banner and Settings → About.
           python3 scripts/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" "Murmur-$GITHUB_REF_NAME.dmg" "Murmur-$GITHUB_REF_NAME.zip" \
+          gh release create "$GITHUB_REF_NAME" "Murmur-$GITHUB_REF_NAME.dmg" "Murmur-$GITHUB_REF_NAME.zip" SHA256SUMS \
             --title "Murmur $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $PRERELEASE
       - name: Remove the signing keychain
         if: always() && env.SIGNED == 'true'

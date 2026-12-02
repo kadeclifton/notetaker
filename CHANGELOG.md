@@ -1,7 +1,7 @@
 # Changelog
 
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
-are on the [releases page](https://github.com/kadeclifton/notetaker/releases).
+are on the [releases page](../../releases).
 
 ## 0.3.0
 

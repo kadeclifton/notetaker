@@ -5,3 +5,13 @@ build/
 .env
 .DS_Store
 __pycache__/
+
+# Signing material: the Developer ID export and App Store Connect keys never belong in the repository.
+*.p12
+*.cer
+*.p8
+
+# What the release steps write at the root.
+/Murmur-*.dmg
+/Murmur-*.zip
+/SHA256SUMS

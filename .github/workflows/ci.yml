@@ -5,8 +5,18 @@ on:
     branches: [main]
   pull_request:
 
+# CI only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces a run still going; every push to main finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   macos:
+    name: App · macOS 26
     # Icon Composer icons only compile on macOS 26: Xcode 26's asset compiler on macOS 15 crashes
     # for lack of system frameworks that shipped with macOS 26.
     runs-on: macos-26
@@ -17,8 +27,6 @@ jobs:
           XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
           if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
           xcodebuild -version
-      - name: Check links in the docs
-        run: python3 scripts/check-links.py
       - name: Build
         run: swift build
       - name: Test
@@ -41,6 +49,7 @@ jobs:
           codesign --verify --verbose build/Murmur.app
           test -x build/Murmur.app/Contents/MacOS/Murmur
           test -s build/Murmur.app/Contents/Resources/AppIcon.icns
+          test -s build/Murmur.app/Contents/Resources/ThirdPartyNotices.md
           test "$(plutil -extract CFBundleIconFile raw build/Murmur.app/Contents/Info.plist)" = AppIcon
           test -s build/Murmur.app/Contents/Resources/Assets.car
           xcrun assetutil --info build/Murmur.app/Contents/Resources/Assets.car | grep -i -E 'appearance|AppIcon' | sort -u | head -20
@@ -94,7 +103,12 @@ jobs:
           grep -iE "coreml|metal" "$RUNNER_TEMP/server.log" | head -10 || true
       - name: The Core ML encoders Murmur offers exist
         run: |
-          for name in base.en small.en large-v3-turbo; do
+          # The models in the app's catalog, named as whisper.cpp names their encoders: without a
+          # quantization suffix like "-q5_0".
+          names="$(grep -o 'id: "[^"]*"' Sources/MurmurCore/WhisperModels.swift | cut -d'"' -f2 | sed -E 's/-q[0-9]_[0-9]$//' | sort -u)"
+          echo "Models: $(echo $names)"
+          test "$(echo "$names" | grep -c .)" -ge 3
+          for name in $names; do
             url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$name-encoder.mlmodelc.zip"
             size="$(curl -sfIL "$url" | grep -i '^content-length' | tail -1 | tr -dc 0-9)"
             echo "$name: $size bytes"
@@ -113,8 +127,10 @@ jobs:
           hdiutil detach "$MOUNT" >/dev/null
 
   signing:
+    name: Signing and screenshots · macOS 15
     # scripts/setup-signing.sh on a real Mac: the certificate must be usable by codesign, and two
     # separate builds must get the same designated requirement (that is what keeps permissions).
+    # Then the screenshot tests again, on the older macOS.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -156,9 +172,22 @@ jobs:
           if-no-files-found: warn
 
   linux:
+    name: Core tests · Linux
     runs-on: ubuntu-latest
     container: swift:6.1-noble
     steps:
       - uses: actions/checkout@v7
       - name: Test the platform-independent core
         run: swift test
+
+  docs:
+    name: Docs and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check links in the docs
+        run: python3 scripts/check-links.py
+      - name: Check the scripts parse
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 -m py_compile scripts/*.py

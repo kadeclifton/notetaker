@@ -6,7 +6,8 @@
 #
 # Uses create-dmg (brew install create-dmg) for the window layout. Without it, or if its Finder
 # scripting fails (it needs a logged-in session), makes a plain image with the same two items.
-# Signs the image when CODESIGN_IDENTITY is a Developer ID; notarizing is up to the caller.
+# Signs the image with a Developer ID, the same one scripts/build-app.sh picks: CODESIGN_IDENTITY,
+# else the first "Developer ID Application" certificate in the keychain. Notarizing is up to the caller.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -47,10 +48,15 @@ else
     plain_dmg
 fi
 
-if [[ "${CODESIGN_IDENTITY:-}" == "Developer ID Application:"* ]]; then
+IDENTITY="${CODESIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"' || true)"
+fi
+if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
     # Apple's timestamp server now and then does not answer; try a few times.
     for attempt in 1 2 3 4; do
-        codesign --force --sign "$CODESIGN_IDENTITY" --timestamp "$OUT" && break
+        codesign --force --sign "$IDENTITY" --timestamp "$OUT" && break
         [[ $attempt == 4 ]] && { echo "Signing $OUT failed 4 times." >&2; exit 1; }
         sleep $((attempt * 10))
     done

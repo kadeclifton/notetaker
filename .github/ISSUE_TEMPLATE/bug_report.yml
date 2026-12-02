@@ -15,14 +15,16 @@ body:
       label: Diagnostics
       description: >
         In Murmur: Settings… → About → Copy Diagnostics, then paste here. It contains settings and
-        status only, never anything you dictated or your API keys.
+        status, never anything you dictated or your API keys. It does name your microphone, which
+        can include your name (like "Alex's AirPods"). If Murmur won't open, give your macOS
+        version and Murmur's version instead.
       render: text
     validations:
-      required: true
+      required: false
   - type: checkboxes
     id: private
     attributes:
       label: Before posting
       options:
-        - label: I removed anything private from the text above (names, dictated text).
+        - label: I removed anything private from the text above (names, dictated text, device names).
           required: true

@@ -16,6 +16,10 @@
 # whisper.cpp: if scripts/build-whisper.sh has built it (build/whisper/bin), whisper-server and
 # whisper-cli go inside the app, so dictation works without Homebrew and can use the Neural Engine.
 # Releases always include them; set MURMUR_REQUIRE_WHISPER=1 to fail when they are missing.
+#
+# Version: MURMUR_VERSION (a tag like v0.3.0, which CI passes) and MURMUR_BUILD (the build number).
+# Without MURMUR_VERSION, a build takes the newest version tag in this clone, so the in-app updater
+# only offers releases that are newer than the code it was built from.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -82,6 +86,8 @@ else
 fi
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# The licenses of the open-source code built into the app (whisper.cpp and what it includes).
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/ThirdPartyNotices.md"
 
 # The desktop widget: an app extension, which macOS finds inside the app and runs sandboxed.
 APPEX="$APP/Contents/PlugIns/MurmurWidgets.appex"
@@ -114,10 +120,12 @@ if xcrun --find actool >/dev/null 2>&1; then
     fi
     rm -rf "$ICON_TMP"
 fi
-if [[ -n "${MURMUR_VERSION:-}" ]]; then
-    # Release builds: stamp the version from the tag (v0.2.0 → 0.2.0), on the widget too.
+# The version, on the widget too: the release's tag (v0.2.0 → 0.2.0), else the newest version tag
+# this clone contains. A clone without tags keeps the Info.plist placeholder.
+VERSION="${MURMUR_VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)}"
+if [[ -n "$VERSION" ]]; then
     for plist in "$APP/Contents/Info.plist" "$APPEX/Contents/Info.plist"; do
-        plutil -replace CFBundleShortVersionString -string "${MURMUR_VERSION#v}" "$plist"
+        plutil -replace CFBundleShortVersionString -string "${VERSION#v}" "$plist"
         plutil -replace CFBundleVersion -string "${MURMUR_BUILD:-1}" "$plist"
     done
 fi
@@ -198,7 +206,7 @@ if [[ "${1:-}" == "--install" ]]; then
     if [[ "$IDENTITY" == "-" ]]; then
         # The old grants belong to the previous signature. Clear them so System Settings
         # shows the truth and macOS asks for the new build.
-        for service in Accessibility ListenEvent ScreenCapture; do
+        for service in Accessibility ListenEvent ScreenCapture AudioCapture; do
             tccutil reset "$service" "$BUNDLE_ID" >/dev/null 2>&1 || true
         done
         echo "Cleared Murmur's old permissions; grant them again when asked."

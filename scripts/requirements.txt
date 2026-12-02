@@ -1,0 +1,4 @@
+# For the scripts that draw images (make-icon.py, make-dmg-background.py, make-social-preview.py):
+#   pip install -r scripts/requirements.txt
+pillow>=10
+numpy>=1.24
