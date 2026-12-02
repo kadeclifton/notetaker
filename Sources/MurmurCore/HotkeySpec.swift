@@ -26,7 +26,7 @@ public enum ModifierKey: String, CaseIterable, Sendable {
     /// Bit in CGEventFlags that is set while this key is down. fn uses the
     /// device-independent secondary-fn flag; the others use the device-dependent
     /// NX_DEVICE* bits so left and right are told apart.
-    public var flagMask: UInt64 {
+    var flagMask: UInt64 {
         switch self {
         case .fn: return 0x0080_0000
         case .leftControl: return 0x0000_0001
@@ -76,6 +76,7 @@ public struct ShortcutModifiers: OptionSet, Hashable, Sendable {
     }
 }
 
+/// The hotkey setting, parsed: a modifier key held on its own, or a key with modifiers.
 public enum HotkeySpec: Equatable, Sendable {
     /// A modifier held by itself, like fn. Observed passively; never swallowed.
     case modifier(ModifierKey)
@@ -99,6 +100,8 @@ public enum HotkeySpec: Equatable, Sendable {
         case unknownKey(String)
         case escapeNotAllowed
         case noKey(String)
+        /// A shortcut takes one key besides its modifiers; this is the second one.
+        case twoKeys(String)
 
         public var description: String {
             switch self {
@@ -106,9 +109,13 @@ public enum HotkeySpec: Equatable, Sendable {
             case let .unknownKey(k): return "Unknown key \"\(k)\" in hotkey."
             case .escapeNotAllowed: return "Esc is reserved for cancelling; pick another hotkey."
             case let .noKey(s): return "\"\(s)\" has modifiers but no key. Use e.g. \"ctrl+option+space\", or a single modifier like \"rightOption\"."
+            case let .twoKeys(k): return "A hotkey has one key besides its modifiers; \"\(k)\" is a second one."
             }
         }
     }
+
+    /// The Esc key, which always cancels and so cannot be part of a hotkey.
+    static let escapeKeyCode: Int64 = 53
 
     /// Parses "fn", "rightOption", "ctrl+option+space", "cmd+shift+d", "f13".
     public static func parse(_ string: String) throws -> HotkeySpec {
@@ -126,8 +133,8 @@ public enum HotkeySpec: Equatable, Sendable {
             if let m = shortcutModifierAliases[part] {
                 modifiers.insert(m)
             } else if let code = keyCodes[part] {
-                guard keyCode == nil else { throw ParseError.unknownKey(part) }
-                if code == 53 { throw ParseError.escapeNotAllowed }
+                guard keyCode == nil else { throw ParseError.twoKeys(part) }
+                if code == escapeKeyCode { throw ParseError.escapeNotAllowed }
                 keyCode = code
                 keyName = part
             } else {
@@ -182,5 +189,30 @@ public enum HotkeySpec: Equatable, Sendable {
                               105, 107, 113, 106, 64, 79, 80, 90]
         for (i, code) in fKeys.enumerated() { map["f\(i + 1)"] = code }
         return map
+    }()
+
+    /// The settings value for a key pressed in the hotkey picker: "rightOption" for a modifier on
+    /// its own, "ctrl+option+space" for a shortcut. Nil for keys Murmur cannot use (Esc, unknown).
+    public static func configName(keyCode: Int64, modifiers: ShortcutModifiers, modifierOnly: Bool) -> String? {
+        if modifierOnly {
+            return ModifierKey.allCases.first { $0.keyCode == keyCode }?.rawValue
+        }
+        guard keyCode != escapeKeyCode, let key = keyNames[keyCode] else { return nil }
+        var parts: [String] = []
+        if modifiers.contains(.control) { parts.append("ctrl") }
+        if modifiers.contains(.option) { parts.append("option") }
+        if modifiers.contains(.shift) { parts.append("shift") }
+        if modifiers.contains(.command) { parts.append("cmd") }
+        // A letter or digit alone would stop that key typing anywhere.
+        if parts.isEmpty && key.count == 1 { return nil }
+        return (parts + [key]).joined(separator: "+")
+    }
+
+    /// One name per key code, skipping the second names some keys have.
+    static let keyNames: [Int64: String] = {
+        let aliases: Set<String> = ["enter", "backspace", "esc"]
+        var names: [Int64: String] = [:]
+        for (name, code) in keyCodes where !aliases.contains(name) { names[code] = name }
+        return names
     }()
 }

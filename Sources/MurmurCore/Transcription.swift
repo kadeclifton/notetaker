@@ -3,9 +3,13 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// A speech-to-text engine.
 public protocol Transcriber: Sendable {
     /// Human-readable name for the menu, e.g. "whisper.cpp (ggml-small.en)".
     var name: String { get }
+    /// The text of `wav`, a 16 kHz mono 16-bit WAV file as `Audio.wav(samples:)` writes it.
+    /// `language` is an ISO code such as "en", or nil to detect it; `prompt` carries vocabulary
+    /// and the preceding text, to steer spelling and style.
     func transcribe(wav: Data, language: String?, prompt: String?) async throws -> String
     /// The same, split into timed segments (seconds from the start of the clip). Meeting notes use
     /// these to interleave speakers sentence by sentence.
@@ -34,9 +38,18 @@ extension Transcriber {
     /// Engines without timestamps return the whole clip as one segment.
     public func transcribeSegments(wav: Data, language: String?, prompt: String?) async throws -> [TimedText] {
         let text = try await transcribe(wav: wav, language: language, prompt: prompt)
-        let seconds = Double(max(0, wav.count - 44)) / Double(Audio.sampleRate * 2)
-        return [TimedText(start: 0, end: seconds, text: text)]
+        return [TimedText(start: 0, end: Audio.duration(ofWAV: wav), text: text)]
     }
+}
+
+/// Speech recognition built into macOS 26 (Apple's SpeechAnalyzer). It needs Apple's Speech
+/// framework, so the Mac app provides it; elsewhere it is unavailable.
+public enum SystemSpeech {
+    /// Set once by the Mac app at launch on macOS 26 and later, before any transcriber is made.
+    /// Takes the language setting ("en", "auto").
+    nonisolated(unsafe) public static var makeTranscriber: (@Sendable (String) -> Transcriber)?
+
+    public static var isAvailable: Bool { makeTranscriber != nil }
 }
 
 public enum TranscriptionError: Error, CustomStringConvertible, Equatable {
@@ -51,7 +64,7 @@ public enum TranscriptionError: Error, CustomStringConvertible, Equatable {
         case .whisperNotFound:
             return "whisper-cli not found. Install it with `brew install whisper-cpp`, or set transcription.whisperCpp.binary."
         case let .modelNotFound(path):
-            return "Whisper model not found at \(path). Run scripts/download-model.sh small.en"
+            return "Whisper model not found at \(path). Download one in Settings → Speech."
         case let .whisperFailed(status, output):
             return "whisper-cli exited with status \(status): \(output)"
         case let .badResponse(detail):
@@ -136,16 +149,10 @@ public struct WhisperCppTranscriber: Transcriber {
         max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2))
     }
 
-    /// Where Homebrew and manual builds usually put the CLI. GUI apps do not get your shell's PATH.
-    public static let searchPaths = [
-        "/opt/homebrew/bin/whisper-cli",
-        "/usr/local/bin/whisper-cli",
-        "/opt/local/bin/whisper-cli",
-        "~/.local/bin/whisper-cli",
-        "~/whisper.cpp/build/bin/whisper-cli",
-        // Older whisper.cpp releases called the binary whisper-cpp or main.
-        "/opt/homebrew/bin/whisper-cpp",
-        "/usr/local/bin/whisper-cpp",
+    /// Where Homebrew and manual builds usually put whisper.cpp's tools. GUI apps do not get your
+    /// shell's PATH, so these are searched before it.
+    public static let searchDirectories = [
+        "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "~/.local/bin", "~/whisper.cpp/build/bin",
     ]
 
     /// Where the app keeps the whisper.cpp it ships with (built with Core ML, so it can use the
@@ -157,36 +164,39 @@ public struct WhisperCppTranscriber: Transcriber {
     /// `whisper-server` next to the configured `whisper-cli`, else the one inside Murmur.app, else
     /// the usual places and PATH.
     public static func locateServer(configuredCli: String, environment: [String: String] = ProcessInfo.processInfo.environment,
-                                    bundled: String? = bundledDirectory) -> String? {
-        let fm = FileManager.default
+                                    bundled: String? = bundledDirectory,
+                                    searchDirectories: [String] = WhisperCppTranscriber.searchDirectories) -> String? {
         if !configuredCli.isEmpty {
             let sibling = (AppPaths.expandTilde(configuredCli) as NSString).deletingLastPathComponent + "/whisper-server"
-            return fm.isExecutableFile(atPath: sibling) ? sibling : nil
+            return FileManager.default.isExecutableFile(atPath: sibling) ? sibling : nil
         }
-        var candidates = bundled.map { ["\($0)/whisper-server"] } ?? []
-        candidates += searchPaths
-            .filter { $0.hasSuffix("/whisper-cli") }
-            .map { AppPaths.expandTilde(String($0.dropLast("whisper-cli".count)) + "whisper-server") }
-        for dir in (environment["PATH"] ?? "").split(separator: ":") {
-            candidates.append("\(dir)/whisper-server")
-        }
-        return candidates.first { fm.isExecutableFile(atPath: $0) }
+        return locate(["whisper-server"], environment: environment, bundled: bundled, directories: searchDirectories)
     }
 
     /// Resolves the configured binary, or searches the usual places and PATH.
     public static func locateBinary(configured: String, environment: [String: String] = ProcessInfo.processInfo.environment,
-                                    bundled: String? = bundledDirectory) -> String? {
-        let fm = FileManager.default
+                                    bundled: String? = bundledDirectory,
+                                    searchDirectories: [String] = WhisperCppTranscriber.searchDirectories) -> String? {
         if !configured.isEmpty {
             let path = AppPaths.expandTilde(configured)
-            return fm.isExecutableFile(atPath: path) ? path : nil
+            return FileManager.default.isExecutableFile(atPath: path) ? path : nil
         }
-        var candidates = bundled.map { ["\($0)/whisper-cli"] } ?? []
-        candidates += searchPaths.map(AppPaths.expandTilde)
-        for dir in (environment["PATH"] ?? "").split(separator: ":") {
-            candidates.append("\(dir)/whisper-cli")
+        // Older whisper.cpp releases called the command-line tool whisper-cpp.
+        return locate(["whisper-cli", "whisper-cpp"], environment: environment, bundled: bundled, directories: searchDirectories)
+    }
+
+    /// The first executable called `names[0]` (then `names[1]`, …) in `bundled`, then in
+    /// `directories`, then on the PATH.
+    static func locate(_ names: [String], environment: [String: String], bundled: String?, directories: [String]) -> String? {
+        var folders = bundled.map { [$0] } ?? []
+        folders += directories.map(AppPaths.expandTilde)
+        folders += (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        for name in names {
+            for folder in folders where FileManager.default.isExecutableFile(atPath: "\(folder)/\(name)") {
+                return "\(folder)/\(name)"
+            }
         }
-        return candidates.first { fm.isExecutableFile(atPath: $0) }
+        return nil
     }
 
     func arguments(audioPath: String, language: String?, prompt: String?) -> [String] {

@@ -21,7 +21,7 @@ public struct HostedAPI: Sendable, Equatable {
     }
 }
 
-extension CleanupProvider {
+extension ChatProvider {
     public var hostedAPI: HostedAPI? {
         switch self {
         case .groq: return .groq
@@ -51,7 +51,7 @@ public enum SetupError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case let .missingKey(name):
-            return "\(name) is not set. Add it to ~/.config/murmur/.env, or change the provider in config.json."
+            return "\(name) is not set. Add it to the API keys file (Settings → About → Open API Keys), or pick another provider."
         case let .badBaseURL(value):
             return "cleanup.baseURL \"\(value)\" is not a valid URL."
         case let .insecureBaseURL(value):
@@ -104,68 +104,75 @@ extension Config {
                             client: HTTPClient = URLSessionHTTPClient()) throws -> TextCleaner? {
         let c = cleanup
         guard c.enabled,
-              let chat = try makeChatModel(provider: c.provider, model: c.model, baseURL: c.baseURL,
-                                           env: env, local: local, client: client) else { return nil }
+              let chat = try makeChatModel(provider: c.provider, model: c.model, env: env, local: local, client: client)
+        else { return nil }
         return LLMCleaner(chat: chat, timeout: c.timeoutSeconds, extraInstructions: c.extraInstructions)
     }
 
-    /// Builds the Compose writer, or nil when `auto` finds no model to use.
+    /// Builds the Compose writer, or nil when `auto` finds no model to use. Editing a selection
+    /// uses the same model.
     public func makeComposer(env: [String: String], local: LocalLLM? = nil,
                              client: HTTPClient = URLSessionHTTPClient()) throws -> Composer? {
         let c = compose
-        guard let chat = try makeChatModel(provider: c.provider, model: c.model, baseURL: cleanup.baseURL,
-                                           env: env, local: local, purpose: .compose, client: client) else { return nil }
+        guard let chat = try makeChatModel(provider: c.provider, model: c.model, env: env, local: local,
+                                           purpose: .compose, client: client) else { return nil }
         return Composer(chat: chat, timeout: c.timeoutSeconds, extraInstructions: c.extraInstructions)
     }
 
-    /// Resolves a provider setting to a chat model. `local` is what `LocalLLM.detect` found, if anything.
-    /// Returns nil only for `auto` with nothing available.
-    public func makeChatModel(provider: CleanupProvider, model: String, baseURL: String = "",
-                              env: [String: String], local: LocalLLM?, purpose: LocalLLM.Purpose = .cleanup,
+    /// Resolves a provider setting to a chat model. `local` is what `LocalLLM.detect` found, if
+    /// anything. The `custom` provider uses `cleanup.baseURL` and `CLEANUP_API_KEY`, whichever job
+    /// asks. Returns nil only for `auto` with nothing available.
+    public func makeChatModel(provider: ChatProvider, model: String, env: [String: String], local: LocalLLM?,
+                              purpose: LocalLLM.Purpose = .cleanup,
                               client: HTTPClient = URLSessionHTTPClient()) throws -> ChatModel? {
-        var provider = provider
-        if provider == .auto {
-            let hosted: [CleanupProvider] = [.groq, .openai, .anthropic]
-            if let found = hosted.first(where: { $0.hostedAPI?.key(in: env) != nil }) {
-                provider = found
-            } else if local?.pickModel(preferred: model, for: purpose) != nil {
-                provider = .local
-            } else {
-                return nil
-            }
-        }
+        guard let provider = resolve(provider, model: model, env: env, local: local, purpose: purpose) else { return nil }
         let modelName = model.isEmpty ? provider.defaultModel : model
 
         switch provider {
-        case .local:
-            // Asked for local explicitly: take the best there is, even if it is big or a code model.
+        case .groq, .openai:
+            let api: HostedAPI = provider == .groq ? .groq : .openAI
+            return OpenAICompatibleChat(service: api.name, baseURL: api.baseURL, apiKey: try api.requireKey(in: env),
+                                        model: modelName, client: client)
+        case .anthropic:
+            let api = HostedAPI.anthropic
+            return AnthropicChat(apiKey: try api.requireKey(in: env), model: modelName, baseURL: api.baseURL, client: client)
+        case .custom:
+            let base = cleanup.baseURL.isEmpty ? "http://localhost:11434/v1" : cleanup.baseURL
+            guard let url = URL(string: base), url.scheme != nil else { throw SetupError.badBaseURL(base) }
+            guard NetworkSafety.isAllowed(url) else { throw SetupError.insecureBaseURL(base) }
+            let key = env["CLEANUP_API_KEY"]?.trimmingCharacters(in: .whitespaces)
+            return OpenAICompatibleChat(service: url.host ?? "custom", baseURL: url, apiKey: key?.isEmpty == false ? key : nil,
+                                        model: modelName, client: client)
+        case .local, .auto:
+            // `resolve` never returns `auto`. Asked for local explicitly: take the best there is,
+            // even if it is big or a code model.
             guard let local, let picked = local.pickModel(preferred: model, for: purpose)
                     ?? local.pickModel(preferred: model, for: .summary) else { throw SetupError.noLocalLLM }
             if local.isOllama {
                 return OllamaChat(model: picked, client: client, skipIfNotLoaded: purpose == .cleanup)
             }
             return OpenAICompatibleChat(service: local.server, baseURL: local.baseURL, apiKey: nil, model: picked, client: client)
-        case .custom:
-            let base = baseURL.isEmpty ? "http://localhost:11434/v1" : baseURL
-            guard let url = URL(string: base), url.scheme != nil else { throw SetupError.badBaseURL(base) }
-            guard NetworkSafety.isAllowed(url) else { throw SetupError.insecureBaseURL(base) }
-            let key = env["CLEANUP_API_KEY"].flatMap { $0.isEmpty ? nil : $0 }
-            return OpenAICompatibleChat(service: url.host ?? "custom", baseURL: url, apiKey: key, model: modelName, client: client)
-        case .anthropic:
-            let api = HostedAPI.anthropic
-            return AnthropicChat(apiKey: try api.requireKey(in: env), model: modelName, baseURL: api.baseURL, client: client)
-        case .groq, .openai:
-            guard let api = provider.hostedAPI else { return nil }
-            return OpenAICompatibleChat(service: api.name, baseURL: api.baseURL, apiKey: try api.requireKey(in: env),
-                                        model: modelName, client: client)
-        case .auto:
-            return nil
         }
+    }
+
+    /// The provider `auto` stands for: a pinned model that Ollama or LM Studio has runs there;
+    /// otherwise the first hosted API with a key, then a local model. Nil when there is nothing.
+    /// Any other provider is returned as it is.
+    func resolve(_ provider: ChatProvider, model: String, env: [String: String], local: LocalLLM?,
+                 purpose: LocalLLM.Purpose) -> ChatProvider? {
+        guard provider == .auto else { return provider }
+        if !model.isEmpty, let local, local.models.contains(model) || local.models.contains(model + ":latest") {
+            return .local
+        }
+        if let hosted = [ChatProvider.groq, .openai, .anthropic].first(where: { $0.hostedAPI?.key(in: env) != nil }) {
+            return hosted
+        }
+        return local?.pickModel(preferred: model, for: purpose) != nil ? .local : nil
     }
 }
 
 public struct PipelineResult: Sendable, Equatable {
-    /// What Whisper heard, after dropping non-speech markers.
+    /// What the speech engine heard, after dropping non-speech markers.
     public var transcript: String
     /// What gets inserted.
     public var text: String
@@ -194,8 +201,10 @@ public struct DictationPipeline: Sendable {
     public var cleaner: TextCleaner?
     public var language: String?
     public var prompt: String?
-    /// Snippets to expand and "scratch that" to obey. Off for Compose, which reads everything.
+    /// Phrases that insert saved text, used when `voiceCommands` is on.
     public var snippets: [Snippet]
+    /// Whether snippets, "scratch that" and "new line" are obeyed. Only dictate and clean do;
+    /// Compose and Edit read everything as it was said.
     public var voiceCommands: Bool
     /// "Always write X as Y", applied to every transcript and to the cleaned-up text.
     public var corrections: [Correction] = []
@@ -210,8 +219,8 @@ public struct DictationPipeline: Sendable {
         self.voiceCommands = voiceCommands
     }
 
-    /// Only `clean` gets a cleaner: `dictate` inserts what Whisper heard, and `compose` hands the
-    /// transcript to the Composer.
+    /// Only `clean` gets a cleaner: `dictate` inserts what was heard, and `compose` and `edit` hand
+    /// the transcript to a language model of their own.
     public init(config: Config, env: [String: String], local: LocalLLM? = nil, mode: DictationMode = .clean,
                 client: HTTPClient = URLSessionHTTPClient()) throws {
         let language = config.transcription.language.trimmingCharacters(in: .whitespaces).lowercased()
@@ -243,25 +252,21 @@ public struct DictationPipeline: Sendable {
         return "Cleanup failed, so the raw text was inserted: \(error)"
     }
 
-    /// The step a dictation is on, for the pill.
-    public enum Stage: Sendable, Equatable {
-        case transcribing
-        case cleaningUp
-    }
-
     /// Phrases this short go in as heard: cleanup would only cost time.
     static let shortPhraseWords = 4
 
-    /// - Parameter incremental: pieces of a long recording already transcribed while it ran.
-    public func run(samples: [Float], incremental: IncrementalTranscription? = nil, context: CleanupContext,
-                    onStage: (@Sendable (Stage) -> Void)? = nil) async throws -> PipelineResult {
+    /// - Parameters:
+    ///   - incremental: pieces of a long recording already transcribed while it ran.
+    ///   - onCleanupStarted: called once transcription is done and cleanup begins, so the pill can
+    ///     say so. Not called when there is no cleanup.
+    public func run(samples: [Float], incremental: IncrementalTranscription? = nil, context: TargetContext,
+                    onCleanupStarted: (@Sendable () -> Void)? = nil) async throws -> PipelineResult {
         let transcribeStart = Date()
         let heard: String
         if let early = try await incremental?.finish() {
             heard = early
         } else {
-            let wav = Audio.wav(samples: Audio.boosted(Audio.trimmingSilence(samples)))
-            heard = try await transcriber.transcribe(wav: wav, language: language, prompt: prompt)
+            heard = try await transcriber.transcribe(wav: Audio.preparedWAV(samples), language: language, prompt: prompt)
         }
         let transcribeSeconds = Date().timeIntervalSince(transcribeStart)
         try Task.checkCancellation()
@@ -284,11 +289,10 @@ public struct DictationPipeline: Sendable {
             }
             transcript = VoiceCommands.applyFormatting(transcript)
         }
-        let words = transcript.split(whereSeparator: \.isWhitespace).count
-        guard let cleaner, words >= Self.shortPhraseWords else {
+        guard let cleaner, transcript.wordCount >= Self.shortPhraseWords else {
             return PipelineResult(transcript: transcript, text: transcript, cleanupProblem: nil, transcribeSeconds: transcribeSeconds)
         }
-        onStage?(.cleaningUp)
+        onCleanupStarted?()
         let cleanupStart = Date()
         var result: PipelineResult
         do {

@@ -3,23 +3,14 @@ import Foundation
 import FoundationNetworking
 #endif
 
-public struct CleanupContext: Sendable, Equatable {
-    /// Name of the app the text is going into, e.g. "Slack". Helps pick the register.
-    public var appName: String?
-    /// Title of its focused window, e.g. "Inbox - Gmail" in a browser. Only Compose uses it.
-    public var windowTitle: String?
-
-    public init(appName: String? = nil, windowTitle: String? = nil) {
-        self.appName = appName
-        self.windowTitle = windowTitle
-    }
-}
-
+/// Tidies a raw transcript (filler words out, punctuation fixed) without changing what was said.
 public protocol TextCleaner: Sendable {
+    /// Human-readable, e.g. "Groq llama-3.3-70b-versatile".
     var name: String { get }
-    func clean(_ transcript: String, context: CleanupContext) async throws -> String
+    func clean(_ transcript: String, context: TargetContext) async throws -> String
 }
 
+/// The prompt for dictation cleanup, and the tidying of the model's reply.
 public enum CleanupPrompt {
     public static func system(extraInstructions: String = "") -> String {
         var prompt = """
@@ -39,7 +30,7 @@ public enum CleanupPrompt {
         return prompt
     }
 
-    public static func user(_ transcript: String, context: CleanupContext) -> String {
+    public static func user(_ transcript: String, context: TargetContext) -> String {
         var message = ""
         if let app = context.appName, !app.isEmpty {
             message += "The text will be inserted into \(app).\n\n"
@@ -50,10 +41,7 @@ public enum CleanupPrompt {
 
     /// Strips wrappers models sometimes add despite instructions.
     public static func unwrap(_ output: String, raw: String) -> String {
-        var text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("<transcript>") { text.removeFirst("<transcript>".count) }
-        if text.hasSuffix("</transcript>") { text.removeLast("</transcript>".count) }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = ChatText.removingTranscriptTags(output)
         let rawTrimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // Strip quotes only when they wrap the whole reply: exactly one opening and one closing quote.
         for (open, close) in [("\"", "\""), ("“", "”")] where text.count >= 2 && text.hasPrefix(open) && text.hasSuffix(close) && !rawTrimmed.hasPrefix(open) {
@@ -75,8 +63,8 @@ public enum CleanupGuard {
     }
 
     public static func check(raw: String, cleaned: String) -> Verdict {
-        let rawWords = wordCount(raw)
-        let cleanedWords = wordCount(cleaned)
+        let rawWords = raw.wordCount
+        let cleanedWords = cleaned.wordCount
         if cleaned.isEmpty {
             // Right when the dictation was only filler ("um, uh"); otherwise the model failed or refused.
             return isOnlyFiller(raw) ? .accept("") : .reject(reason: "empty output")
@@ -97,10 +85,6 @@ public enum CleanupGuard {
             .split(whereSeparator: { !$0.isLetter })
             .allSatisfy { fillerWords.contains(String($0)) }
     }
-
-    static func wordCount(_ text: String) -> Int {
-        text.split(whereSeparator: { $0.isWhitespace }).count
-    }
 }
 
 /// Cleans a transcript with any chat model.
@@ -117,7 +101,7 @@ public struct LLMCleaner: TextCleaner {
 
     public var name: String { chat.name }
 
-    public func clean(_ transcript: String, context: CleanupContext) async throws -> String {
+    public func clean(_ transcript: String, context: TargetContext) async throws -> String {
         try await chat.complete(system: CleanupPrompt.system(extraInstructions: extraInstructions),
                                 user: CleanupPrompt.user(transcript, context: context),
                                 maxTokens: 4096, timeout: timeout)

@@ -12,7 +12,8 @@ public enum NetworkSafety {
         }
     }
 
-    public static func isLocal(_ host: String) -> Bool {
+    /// This Mac or the local network: localhost, .local names, and private and link-local addresses.
+    static func isLocal(_ host: String) -> Bool {
         let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if host == "localhost" || host == "::1" || host.hasSuffix(".local") || host.hasPrefix("fe80:") { return true }
         let parts = host.split(separator: ".").compactMap { Int($0) }

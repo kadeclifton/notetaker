@@ -3,6 +3,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// A whisper.cpp server that `WhisperServerTranscriber` sends audio to. `WhisperServer` is the
+/// real one; tests use a stand-in.
 public protocol WhisperServing: Sendable {
     var baseURL: URL { get }
     /// Starts the server if it is not running and waits until it answers.
@@ -11,14 +13,16 @@ public protocol WhisperServing: Sendable {
 
 public enum WhisperServerError: Error, CustomStringConvertible, Equatable {
     case exited(log: String)
-    case timedOut
+    /// It did not answer within this many seconds of starting.
+    case timedOut(seconds: Int)
 
     public var description: String {
         switch self {
         case let .exited(log):
             return "whisper-server stopped while starting: \(log.isEmpty ? "no output" : log)"
-        case .timedOut:
-            return "whisper-server did not come up within two minutes."
+        case let .timedOut(seconds):
+            let limit = seconds % 60 == 0 ? "\(seconds / 60) minutes" : "\(seconds) seconds"
+            return "whisper-server did not come up within \(limit)."
         }
     }
 }
@@ -142,7 +146,8 @@ public final class WhisperServer: WhisperServing, @unchecked Sendable {
         // Loading a model takes a few seconds; the first run on a Mac also compiles Metal kernels,
         // and the first run with a Core ML encoder has macOS prepare it for the Neural Engine,
         // which can take minutes for the large model.
-        let deadline = Date().addingTimeInterval(CoreMLEncoder.isInstalled(forModel: settings.model) ? 900 : 120)
+        let limit = CoreMLEncoder.isInstalled(forModel: settings.model) ? 900 : 120
+        let deadline = Date().addingTimeInterval(TimeInterval(limit))
         while Date() < deadline {
             if Task.isCancelled {
                 process.terminate()
@@ -153,7 +158,7 @@ public final class WhisperServer: WhisperServing, @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         process.terminate()
-        throw WhisperServerError.timedOut
+        throw WhisperServerError.timedOut(seconds: limit)
     }
 
     private func isHealthy() async -> Bool {

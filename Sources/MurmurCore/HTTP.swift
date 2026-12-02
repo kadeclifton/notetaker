@@ -3,7 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// Sends HTTP requests. `URLSessionHTTPClient` is the real one; tests answer from a closure.
 public protocol HTTPClient: Sendable {
+    /// The whole response. A status other than 2xx is not an error here; callers check it.
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// The response body line by line as it arrives, for streamed replies. Empty lines are skipped.
     func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, Error>)
@@ -25,10 +27,7 @@ public struct URLSessionHTTPClient: HTTPClient {
     public init() {}
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        final class TaskBox: @unchecked Sendable {
-            var task: URLSessionDataTask?
-        }
-        let box = TaskBox()
+        let box = DataTaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task = URLSession.shared.dataTask(with: request) { data, response, error in
@@ -40,14 +39,36 @@ public struct URLSessionHTTPClient: HTTPClient {
                         continuation.resume(throwing: URLError(.badServerResponse))
                     }
                 }
-                box.task = task
-                task.resume()
-                // Cancelled before the task existed: onCancel had nothing to cancel.
-                if Task.isCancelled { task.cancel() }
+                box.start(task)
             }
         } onCancel: {
-            box.task?.cancel()
+            box.cancel()
         }
+    }
+}
+
+/// Holds the data task so the cancellation handler, which can run on another thread at any
+/// moment, can cancel it. A cancel that comes before the task exists cancels it when it starts.
+private final class DataTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+
+    func start(_ task: URLSessionDataTask) {
+        let cancelled = lock.withLock { () -> Bool in
+            self.task = task
+            return self.cancelled
+        }
+        task.resume()
+        if cancelled { task.cancel() }
+    }
+
+    func cancel() {
+        let task = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
     }
 }
 

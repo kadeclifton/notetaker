@@ -110,13 +110,17 @@ public struct UpdateChecker: Sendable {
         return includeBetas ? try Self.parseNewest(data) : try Self.parse(data)
     }
 
-    /// The highest version among a release list, pre-releases included.
+    /// The highest version among a release list, pre-releases included. Releases that cannot be
+    /// installed (a draft, no Murmur zip) are skipped.
     static func parseNewest(_ data: Data) throws -> ReleaseInfo {
-        guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw UpdateError.noRelease }
-        let releases = list.compactMap { item -> ReleaseInfo? in
-            guard let one = try? JSONSerialization.data(withJSONObject: item) else { return nil }
-            return try? parse(one, allowPrerelease: true)
+        /// One release from the list, or nil when it does not decode, so one odd entry does not
+        /// hide the others.
+        struct Entry: Decodable {
+            let release: Release?
+            init(from decoder: Decoder) throws { release = try? Release(from: decoder) }
         }
+        guard let list = try? JSONDecoder().decode([Entry].self, from: data) else { throw UpdateError.noRelease }
+        let releases = list.compactMap { $0.release.flatMap { try? info(from: $0, allowPrerelease: true) } }
         guard let newest = releases.max(by: { $0.version < $1.version }) else { throw UpdateError.noRelease }
         return newest
     }
@@ -127,20 +131,25 @@ public struct UpdateChecker: Sendable {
         return running < release.version
     }
 
-    static func parse(_ data: Data, allowPrerelease: Bool = false) throws -> ReleaseInfo {
-        struct Release: Decodable {
-            struct Asset: Decodable {
-                let name: String
-                let browser_download_url: URL
-            }
-            let tag_name: String
-            let html_url: URL
-            let body: String?
-            let draft: Bool?
-            let prerelease: Bool?
-            let assets: [Asset]
+    /// A release as GitHub's API describes it, with only the fields used here.
+    struct Release: Decodable {
+        struct Asset: Decodable {
+            let name: String
+            let browser_download_url: URL
         }
-        let release = try JSONDecoder().decode(Release.self, from: data)
+        let tag_name: String
+        let html_url: URL
+        let body: String?
+        let draft: Bool?
+        let prerelease: Bool?
+        let assets: [Asset]
+    }
+
+    static func parse(_ data: Data, allowPrerelease: Bool = false) throws -> ReleaseInfo {
+        try info(from: JSONDecoder().decode(Release.self, from: data), allowPrerelease: allowPrerelease)
+    }
+
+    static func info(from release: Release, allowPrerelease: Bool) throws -> ReleaseInfo {
         guard release.draft != true, allowPrerelease || release.prerelease != true,
               let version = ReleaseVersion(release.tag_name) else { throw UpdateError.noRelease }
         // The workflow publishes "Murmur-<tag>.zip"; accept any Murmur zip in case it is renamed.
@@ -189,7 +198,6 @@ public enum ReleaseNotes {
             text = String(text[text.index(text.startIndex, offsetBy: 2)..<end.lowerBound])
             while let last = text.last, ".:".contains(last) { text.removeLast() }
         }
-        return text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-            .trimmingCharacters(in: .whitespaces)
+        return MarkdownBlocks.plainText(text)
     }
 }

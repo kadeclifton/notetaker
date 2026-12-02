@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 /// One system prompt and one user message in, the model's text out.
-/// Used for dictation cleanup and for meeting summaries.
+/// Used for dictation cleanup, Compose, editing a selection, and meeting summaries.
 public protocol ChatModel: Sendable {
     /// Human-readable, e.g. "Ollama qwen3:8b".
     var name: String { get }
@@ -190,6 +190,7 @@ public struct AnthropicChat: ChatModel {
     }
 }
 
+/// Tidying model replies.
 enum ChatText {
     /// Local reasoning models (Qwen 3, DeepSeek R1) put their thinking in <think>…</think> before the answer.
     /// "Thinking" builds (Qwen3 2507) open the block in their prompt template, so their reply
@@ -197,6 +198,21 @@ enum ChatText {
     static func stripThinking(_ text: String) -> String {
         guard let close = text.range(of: "</think>", options: .backwards) else { return text }
         return String(text[close.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The part of a reply worth showing while it is still being written: nothing while the model
+    /// is inside a reasoning block, and no <transcript> wrapper.
+    static func visible(_ partial: String) -> String {
+        if partial.range(of: "</think>") == nil, partial.contains("<think>") { return "" }
+        return removingTranscriptTags(stripThinking(partial))
+    }
+
+    /// The text without the <transcript>…</transcript> tags a model sometimes copies from the prompt.
+    static func removingTranscriptTags(_ text: String) -> String {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("<transcript>") { text.removeFirst("<transcript>".count) }
+        if text.hasSuffix("</transcript>") { text.removeLast("</transcript>".count) }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Reasoning Ollama left in the reply although it was asked not to think.
@@ -207,7 +223,7 @@ enum ChatText {
 
 /// Ollama models seen reasoning with `think: false` ("thinking" builds that always reason). Their
 /// later requests ask Ollama to think, so it moves the reasoning out of the reply by itself, and
-/// automatic model choices prefer other models. Remembered across launches.
+/// automatic model choices prefer other models. `shared` is remembered across launches.
 public final class ThinkingModels: @unchecked Sendable {
     public static let shared = ThinkingModels()
     static let defaultsKey = "ollamaThinkingModels"
@@ -215,6 +231,7 @@ public final class ThinkingModels: @unchecked Sendable {
     private let defaults: UserDefaults?
     private var models: Set<String>
 
+    /// `defaults` nil: kept in memory only.
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
         models = Set(defaults?.stringArray(forKey: Self.defaultsKey) ?? [])
@@ -226,13 +243,6 @@ public final class ThinkingModels: @unchecked Sendable {
         lock.withLock {
             guard models.insert(model).inserted else { return }
             defaults?.set(models.sorted(), forKey: Self.defaultsKey)
-        }
-    }
-
-    func removeAll() {
-        lock.withLock {
-            models.removeAll()
-            defaults?.removeObject(forKey: Self.defaultsKey)
         }
     }
 }
@@ -248,13 +258,16 @@ public struct OllamaChat: ChatModel {
     /// unloaded it), fail at once instead of waiting 10-20 s for the load. The caller inserts the
     /// raw text, and the load that follows makes the next dictation quick.
     public var skipIfNotLoaded: Bool
+    /// Models seen reasoning although asked not to; this model joins it when it does.
+    public var thinkingModels: ThinkingModels
 
     public init(model: String, root: URL = LocalLLM.ollama.root, client: HTTPClient = URLSessionHTTPClient(),
-                skipIfNotLoaded: Bool = false) {
+                skipIfNotLoaded: Bool = false, thinkingModels: ThinkingModels = .shared) {
         self.model = model
         self.root = root
         self.client = client
         self.skipIfNotLoaded = skipIfNotLoaded
+        self.thinkingModels = thinkingModels
     }
 
     public var name: String { "Ollama \(model)" }
@@ -263,7 +276,7 @@ public struct OllamaChat: ChatModel {
         if skipIfNotLoaded, await isLoaded() == false { throw ChatError.modelNotLoaded(model) }
         do {
             return try await send(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                  think: ThinkingModels.shared.contains(model))
+                                  think: thinkingModels.contains(model))
         } catch let error as APIError where error.status == 400 && error.message.lowercased().contains("think") {
             // An older Ollama that does not know the switch.
             return try await send(system: system, user: user, maxTokens: maxTokens, timeout: timeout, think: nil)
@@ -296,7 +309,7 @@ public struct OllamaChat: ChatModel {
         return ChatStream.run { yield in
             do {
                 try await chat.streamLines(system: system, user: user, maxTokens: maxTokens, temperature: temperature,
-                                           timeout: timeout, think: ThinkingModels.shared.contains(chat.model), yield: yield)
+                                           timeout: timeout, think: chat.thinkingModels.contains(chat.model), yield: yield)
             } catch let error as APIError where error.status == 400 && error.message.lowercased().contains("think") {
                 try await chat.streamLines(system: system, user: user, maxTokens: maxTokens, temperature: temperature,
                                            timeout: timeout, think: nil, yield: yield)
@@ -318,12 +331,13 @@ public struct OllamaChat: ChatModel {
         var sawThinking = false
         for try await line in try await HTTP.lines(request, client: client, service: "Ollama") {
             guard let chunk = try? JSONDecoder().decode(Chunk.self, from: Data(line.utf8)) else { continue }
-            if let error = chunk.error { throw APIError(service: "Ollama", status: 500, message: error) }
+            // An error after the reply started comes inside the stream, with HTTP status 200.
+            if let error = chunk.error { throw ChatError.failedWhileWriting(service: "Ollama", message: error) }
             // With think: true Ollama sends the reasoning separately (message.thinking); only the answer is yielded.
             if let text = chunk.message?.content, !text.isEmpty {
                 if think == false, !sawThinking, ChatText.hasUnparsedThinking(text) {
                     sawThinking = true
-                    ThinkingModels.shared.insert(model)
+                    thinkingModels.insert(model)
                 }
                 yield(text)
             }
@@ -363,18 +377,23 @@ public struct OllamaChat: ChatModel {
             throw TranscriptionError.badResponse(String(decoding: data.prefix(200), as: UTF8.self))
         }
         let content = response.message.content ?? ""
-        if think == false, ChatText.hasUnparsedThinking(content) { ThinkingModels.shared.insert(model) }
+        if think == false, ChatText.hasUnparsedThinking(content) { thinkingModels.insert(model) }
         return ChatText.stripThinking(content)
     }
 }
 
 public enum ChatError: Error, CustomStringConvertible, Equatable {
+    /// The local model was not loaded yet, and the job does not wait for it (dictation cleanup).
     case modelNotLoaded(String)
+    /// The server reported an error partway through a streamed reply.
+    case failedWhileWriting(service: String, message: String)
 
     public var description: String {
         switch self {
         case let .modelNotLoaded(model):
             return "\(model) was still loading, so this dictation was inserted without cleanup. The next one will be cleaned up."
+        case let .failedWhileWriting(service, message):
+            return "\(service) stopped while writing: \(message)"
         }
     }
 }

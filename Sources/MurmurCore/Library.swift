@@ -11,7 +11,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public var model: String?
     /// The finished writing. Empty if it was never written (no model, or cancelled).
     public var text: String
-    /// What Whisper heard.
+    /// What the speech engine heard.
     public var transcript: String
     /// Where it is saved. Set by `LibraryStore`.
     public var fileURL: URL?
@@ -34,7 +34,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         let line = source.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty && !$0.lowercased().hasPrefix("subject:") } ?? ""
-        let plain = line.drop { "#-*>• ".contains($0) }.replacingOccurrences(of: "**", with: "")
+        let plain = MarkdownBlocks.plainText(String(line.drop { "#-*>• ".contains($0) }))
         let words = plain.split(separator: " ")
         let title = words.prefix(8).joined(separator: " ")
         guard !title.isEmpty else { return "Untitled" }
@@ -84,7 +84,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     }
 
     /// "2026-09-23 14.05 Quick update on the launch.md"
-    public var suggestedFileName: String {
+    var suggestedFileName: String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm"
@@ -123,10 +123,10 @@ public struct LibraryStore: Sendable {
         var entry = entry
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        if entry.fileURL == nil || !fm.fileExists(atPath: entry.fileURL!.path) {
-            entry.fileURL = availableURL(for: entry.suggestedFileName)
-        }
-        try Data(entry.markdown.utf8).write(to: entry.fileURL!, options: .atomic)
+        let url = entry.fileURL.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil }
+            ?? fm.availableURL(in: folder, fileName: entry.suggestedFileName)
+        entry.fileURL = url
+        try Data(entry.markdown.utf8).write(to: url, options: .atomic)
         return entry
     }
 
@@ -143,16 +143,5 @@ public struct LibraryStore: Sendable {
     public func delete(_ entry: LibraryEntry) throws {
         guard let url = entry.fileURL else { return }
         try FileManager.default.removeItem(at: url)
-    }
-
-    private func availableURL(for name: String) -> URL {
-        let base = (name as NSString).deletingPathExtension
-        var url = folder.appendingPathComponent(name)
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(base) \(n).md")
-            n += 1
-        }
-        return url
     }
 }

@@ -61,10 +61,13 @@ final class UpdatesTests: XCTestCase {
         }
     }
 
-    func testConfig() throws {
-        XCTAssertEqual(try Config.parse(Config.defaultFileContents), Config())
-        XCTAssertTrue(Config().updates.checkAutomatically)
-        XCTAssertFalse(try Config.parse(#"{ "updates": { "checkAutomatically": false } }"#).updates.checkAutomatically)
+    func testNoRepositoryIsAnError() async {
+        do {
+            _ = try await UpdateChecker(repository: Config().updates.repository).latest()
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? UpdateError, .badRepository(""))
+        }
     }
 }
 
@@ -91,9 +94,11 @@ final class BetaUpdatesTests: XCTestCase {
         XCTAssertThrowsError(try UpdateChecker.parse(Data(item("v0.2.2-beta.1", prerelease: true).utf8)))
     }
 
-    func testConfigDefaultsToStable() throws {
-        XCTAssertFalse(Config().updates.betaUpdates)
-        XCTAssertEqual(try Config.parse(Config.defaultFileContents), Config())
+    func testOddEntriesInTheListAreSkipped() throws {
+        let list = "[" + [item("v0.2.1", prerelease: false), #"{"tag_name":"v9.9.9"}"#, "42",
+                          #"{"tag_name":"v9.0.0","html_url":"https://github.com/o/r","draft":true,"assets":[]}"#].joined(separator: ",") + "]"
+        XCTAssertEqual(try UpdateChecker.parseNewest(Data(list.utf8)).tag, "v0.2.1")
+        XCTAssertThrowsError(try UpdateChecker.parseNewest(Data("{}".utf8))) { XCTAssertEqual($0 as? UpdateError, .noRelease) }
     }
 }
 

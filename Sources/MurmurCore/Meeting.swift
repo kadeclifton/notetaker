@@ -9,6 +9,7 @@ public enum Speaker: String, Sendable, Equatable {
 
 // MARK: - Chunking
 
+/// A stretch of meeting audio, cut out for transcription.
 public struct AudioChunk: Sendable, Equatable {
     /// Seconds from the start of the meeting.
     public var start: TimeInterval
@@ -117,6 +118,7 @@ public enum MeetingNoise {
 
 // MARK: - Transcript
 
+/// One piece of transcribed text from one side of the meeting.
 public struct MeetingSegment: Sendable, Equatable {
     /// Seconds from the start of the meeting.
     public var start: TimeInterval
@@ -130,6 +132,7 @@ public struct MeetingSegment: Sendable, Equatable {
     }
 }
 
+/// Everything said in a meeting, from both sides, in time order.
 public struct MeetingTranscript: Sendable, Equatable {
     public private(set) var segments: [MeetingSegment] = []
 
@@ -180,7 +183,8 @@ public struct MeetingTranscript: Sendable, Equatable {
         return Double(shared) / Double(mineWords.count) >= 0.7
     }
 
-    /// Consecutive segments by the same speaker, joined into turns.
+    /// Consecutive segments by the same speaker, joined into turns. A turn covers at most two
+    /// minutes, so a long stretch of one speaker still gets a timestamp now and then.
     public func turns() -> [MeetingSegment] {
         var turns: [MeetingSegment] = []
         for segment in withoutEcho() {
@@ -213,8 +217,24 @@ public struct MeetingTranscript: Sendable, Equatable {
 
 // MARK: - Notes file
 
+/// The Markdown file a meeting is saved as: title, details, summary, then the transcript.
 public enum MeetingNotes {
     public static let summaryPlaceholder = "_The summary is written when the meeting ends._"
+
+    /// What the Summary section says when the summary could not be written.
+    public static func summaryFailed(_ error: Error) -> String {
+        "_The summary failed: \(error). The full transcript is below._"
+    }
+
+    /// What the Summary section says when there was no language model to write one.
+    public static let noModelForSummary =
+        "_No summary: no language model was found. Start Ollama or LM Studio (or add an API key) before your next meeting._"
+
+    /// Whether a Summary section holds one of Murmur's notes rather than a summary. The notes
+    /// above are written in italics, which is how they are told apart.
+    static func isNote(_ summary: String) -> Bool {
+        summary.hasPrefix("_")
+    }
 
     public static func markdown(title: String, details: String, summary: String?, transcript: MeetingTranscript) -> String {
         var text = "# \(title)\n\n\(details)\n\n## Summary\n\n"
@@ -226,22 +246,22 @@ public enum MeetingNotes {
 
     /// "2026-09-23 1530 Meeting.md", in the given time zone.
     public static func fileName(for date: Date, timeZone: TimeZone = .current) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        return String(format: "%04d-%02d-%02d %02d%02d Meeting.md", c.year ?? 0, c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0)
+        fileNameDateFormatter(timeZone: timeZone).string(from: date) + " Meeting.md"
     }
 
     /// A file name in `folder` that does not exist yet.
     public static func availableURL(in folder: URL, for date: Date) -> URL {
-        let base = fileName(for: date)
-        var url = folder.appendingPathComponent(base)
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent(String(base.dropLast(3)) + " \(n).md")
-            n += 1
-        }
-        return url
+        FileManager.default.availableURL(in: folder, fileName: fileName(for: date))
+    }
+
+    /// Reads and writes the "2026-09-23 1530" a meeting's file name starts with.
+    static func fileNameDateFormatter(timeZone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HHmm"
+        return formatter
     }
 }
 
@@ -332,7 +352,7 @@ public struct MeetingSummarizer: Sendable {
         var current: [String] = []
         var count = 0
         for line in lines {
-            let words = line.split(separator: " ").count
+            let words = line.wordCount
             if count + words > wordsPerPart, !current.isEmpty {
                 parts.append(current.joined(separator: "\n"))
                 current = []

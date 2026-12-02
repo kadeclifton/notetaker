@@ -16,7 +16,7 @@ public enum EditPrompt {
 
     /// The reply without reasoning, wrappers, code fences or surrounding quotes.
     public static func clean(_ reply: String, original: String) -> String {
-        var text = ComposePrompt.visible(reply)
+        var text = ChatText.visible(reply)
         for (open, close) in [("<text>", "</text>"), ("```", "```")] {
             if text.hasPrefix(open), text.hasSuffix(close), text.count >= open.count + close.count {
                 text = String(text.dropFirst(open.count).dropLast(close.count))
@@ -38,11 +38,13 @@ public enum EditPrompt {
 /// Copying with ⌘C to read a selection: some code editors copy the whole current line when
 /// nothing is selected, which must not be mistaken for a selection.
 public enum SelectionCopy {
-    /// VS Code and its forks, JetBrains IDEs, Sublime Text, Zed, Nova.
-    public static func copiesLineWithoutSelection(_ bundleID: String?) -> Bool {
+    /// VS Code and its forks (VSCodium, Cursor, Windsurf), JetBrains IDEs, Android Studio,
+    /// Sublime Text, Zed and Nova, by bundle ID.
+    static func copiesLineWithoutSelection(_ bundleID: String?) -> Bool {
         guard let id = bundleID?.lowercased() else { return false }
         let exact: Set<String> = ["com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium",
-                                  "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
+                                  "com.todesktop.230313mzl4w4u92",  // Cursor
+                                  "com.exafunction.windsurf",
                                   "com.sublimetext.4", "com.sublimetext.3", "dev.zed.zed", "com.panic.nova"]
         return exact.contains(id) || id.hasPrefix("com.jetbrains.") || id.hasPrefix("com.google.android.studio")
     }
@@ -89,103 +91,5 @@ public struct Editor: Sendable {
         let edited = EditPrompt.clean(reply, original: text)
         if edited.isEmpty { throw EditError.empty }
         return edited
-    }
-}
-
-/// Decides when to offer to stop meeting notes: the call's app has not been using the microphone
-/// for a while, or (when macOS cannot say which app uses it) nobody has spoken for several minutes.
-public struct CallEndDetector: Sendable {
-    public var quietApps: TimeInterval
-    public var silence: TimeInterval
-    private var appsQuietSince: Date?
-    private var offered = false
-    /// Another app used the mic during this meeting, so it is a call (not a meeting in the room,
-    /// where Murmur is the only one listening).
-    private var sawCall = false
-
-    public init(quietApps: TimeInterval = 30, silence: TimeInterval = 300) {
-        self.quietApps = quietApps
-        self.silence = silence
-    }
-
-    /// - Parameters:
-    ///   - othersUsingMic: another app is recording from a microphone; nil when macOS can't tell.
-    ///   - sinceSpeech: seconds since anyone was heard in the meeting.
-    /// - Returns: true once, when it is time to offer.
-    public mutating func update(othersUsingMic: Bool?, sinceSpeech: TimeInterval, now: Date = Date()) -> Bool {
-        if othersUsingMic == true {
-            // The call is going (again): offer afresh next time it goes quiet.
-            sawCall = true
-            appsQuietSince = nil
-            offered = false
-        }
-        guard !offered else { return false }
-        var ended = sinceSpeech >= silence
-        if othersUsingMic == false, sawCall {
-            let since = appsQuietSince ?? now
-            appsQuietSince = since
-            ended = ended || now.timeIntervalSince(since) >= quietApps
-        }
-        if ended { offered = true }
-        return ended
-    }
-}
-
-/// Words dictated per day, kept on this Mac only, for the Settings stats.
-public struct UsageStats: Codable, Equatable, Sendable {
-    public struct Day: Codable, Equatable, Sendable {
-        public var words = 0
-        public var dictations = 0
-        /// Seconds of talking that produced them.
-        public var spoken: Double = 0
-    }
-
-    /// "2026-09-24" → that day's totals. Only the last `keepDays` are kept.
-    public private(set) var days: [String: Day] = [:]
-    public static let keepDays = 90
-    /// Typing speed the time saved is measured against, words per minute.
-    public static let typingWPM = 40.0
-
-    public init() {}
-
-    public mutating func record(words: Int, spoken: TimeInterval, on date: Date = Date(), calendar: Calendar = .current) {
-        guard words > 0 else { return }
-        let key = Self.key(date, calendar)
-        var day = days[key] ?? Day()
-        day.words += words
-        day.dictations += 1
-        day.spoken += spoken
-        days[key] = day
-        let cutoff = Self.key(calendar.date(byAdding: .day, value: -Self.keepDays, to: date) ?? date, calendar)
-        days = days.filter { $0.key > cutoff }
-    }
-
-    public struct Summary: Equatable, Sendable {
-        public var words = 0
-        public var dictations = 0
-        public var spoken: Double = 0
-        /// Minutes it would have taken to type, minus the minutes spent talking.
-        public var minutesSaved: Double { max(0, Double(words) / UsageStats.typingWPM - spoken / 60) }
-    }
-
-    /// The last `days` days, today included.
-    public func summary(lastDays count: Int, now: Date = Date(), calendar: Calendar = .current) -> Summary {
-        var total = Summary()
-        for offset in 0..<count {
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: now), let day = days[Self.key(date, calendar)] else { continue }
-            total.words += day.words
-            total.dictations += day.dictations
-            total.spoken += day.spoken
-        }
-        return total
-    }
-
-    static func key(_ date: Date, _ calendar: Calendar) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-
-    public static func wordCount(_ text: String) -> Int {
-        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
     }
 }
