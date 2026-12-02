@@ -55,7 +55,8 @@ With Keyboard navigation on in System Settings, Tab works too.
 **Settings…** (⌘, in the panel) is one window with a searchable sidebar:
 
 - **General**: the hotkey, whether plain fn cleans up too, the paste-last shortcut, your dictation
-  this week and the time it saved, **Text Size** (Default, Large or Larger: every Murmur window,
+  this week and the time it saved (set **Your typing speed** to how fast you type, so the time saved
+  is yours; it starts at 40 words a minute), **Text Size** (Default, Large or Larger: every Murmur window,
   the panel, the pill and the call banner at once), launch at login, sounds, and the pill.
 - **Speech**: the microphone, the speech engine and language, the speech model, the Neural Engine,
   when to free the model's memory, how long the last dictation took, vocabulary and corrections.

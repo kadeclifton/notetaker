@@ -18,7 +18,10 @@ final class UsageStatsTests: XCTestCase {
         let week = stats.summary(lastDays: 7, now: now, calendar: calendar)
         XCTAssertEqual(week.words, 500)
         XCTAssertEqual(week.dictations, 2)
-        XCTAssertEqual(week.minutesSaved, 500.0 / 40 - 150.0 / 60, accuracy: 0.001)
+        XCTAssertEqual(week.minutesSaved(typingAt: 40), 500.0 / 40 - 150.0 / 60, accuracy: 0.001)
+        XCTAssertEqual(week.minutesSaved(typingAt: 100), 500.0 / 100 - 150.0 / 60, accuracy: 0.001,
+                       "a faster typist saves less")
+        XCTAssertEqual(week.minutesSaved(typingAt: 400), 0, "never negative")
         XCTAssertEqual(stats.summary(lastDays: 30, now: now, calendar: calendar).words, 550)
         stats.record(words: 1, spoken: 1, on: now.addingTimeInterval(95 * 86400), calendar: calendar)
         XCTAssertEqual(stats.days.count, 1, "older than 90 days is dropped")
@@ -35,5 +38,17 @@ final class UsageStatsTests: XCTestCase {
         XCTAssertEqual(stats.wordsPerDay(last: 7, now: now, calendar: calendar), [7, 0, 0, 0, 0, 12, 30])
         XCTAssertEqual(stats.wordsPerDay(last: 1, now: now, calendar: calendar), [30])
         XCTAssertEqual(stats.wordsPerDay(last: 0, now: now, calendar: calendar), [])
+    }
+
+    func testTypingSpeedSetting() throws {
+        let suite = "TypingSpeedTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(TypingSpeed.current(in: defaults), TypingSpeed.standard, "40 until it is set")
+        defaults.set(72, forKey: TypingSpeed.defaultsKey)
+        XCTAssertEqual(TypingSpeed.current(in: defaults), 72)
+        defaults.set(5, forKey: TypingSpeed.defaultsKey)
+        XCTAssertEqual(TypingSpeed.current(in: defaults), TypingSpeed.range.lowerBound, "kept within range")
+        XCTAssertEqual(TypingSpeed.clamped(900), TypingSpeed.range.upperBound)
     }
 }

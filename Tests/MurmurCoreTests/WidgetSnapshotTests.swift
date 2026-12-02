@@ -19,7 +19,10 @@ final class WidgetSnapshotTests: XCTestCase {
         let now = at("2026-11-02T18:00:00Z")
         let snapshot = WidgetSnapshot.make(stats: stats, lastMeeting: nil, meetingStarted: nil, hotkey: "fn", now: now, calendar: calendar)
         XCTAssertEqual(snapshot.wordsToday, 120)
-        XCTAssertEqual(snapshot.minutesSavedToday, 120 / UsageStats.typingWPM - 36.0 / 60, accuracy: 0.001)
+        XCTAssertEqual(snapshot.minutesSavedToday, 120.0 / 40 - 36.0 / 60, accuracy: 0.001, "at the standard speed")
+        let faster = WidgetSnapshot.make(stats: stats, lastMeeting: nil, meetingStarted: nil, hotkey: "fn",
+                                         typingSpeed: 60, now: now, calendar: calendar)
+        XCTAssertEqual(faster.minutesSavedToday, 120.0 / 60 - 36.0 / 60, accuracy: 0.001, "at the person's own speed")
         XCTAssertEqual(snapshot.week.map(\.words), [0, 0, 0, 50, 0, 0, 120])
         XCTAssertEqual(snapshot.week.map(\.words), stats.wordsPerDay(last: 7, now: now, calendar: calendar))
         XCTAssertEqual(snapshot.week.first?.date, at("2026-10-27T00:00:00Z"))

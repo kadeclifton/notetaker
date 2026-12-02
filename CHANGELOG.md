@@ -3,6 +3,12 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](../../releases).
 
+## 0.3.2
+
+- **Time saved, at your typing speed.** Set how many words a minute you type in Settings → General,
+  and the time saved in Settings, the menu bar panel and the widget is measured against your own
+  speed instead of a fixed 40.
+
 ## 0.3.1
 
 - **Safer updates.** Murmur installs an update only if it is signed through Apple's Developer ID

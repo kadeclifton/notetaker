@@ -12,8 +12,6 @@ public struct UsageStats: Codable, Equatable, Sendable {
     /// "2026-09-24" → that day's totals. Only the last `keepDays` are kept.
     public private(set) var days: [String: Day] = [:]
     public static let keepDays = 90
-    /// Typing speed the time saved is measured against, words per minute.
-    public static let typingWPM = 40.0
 
     public init() {}
 
@@ -33,8 +31,11 @@ public struct UsageStats: Codable, Equatable, Sendable {
         public var words = 0
         public var dictations = 0
         public var spoken: Double = 0
-        /// Minutes it would have taken to type, minus the minutes spent talking.
-        public var minutesSaved: Double { max(0, Double(words) / UsageStats.typingWPM - spoken / 60) }
+        /// Minutes it would have taken to type at `wordsPerMinute` (see `TypingSpeed`), minus the
+        /// minutes spent talking.
+        public func minutesSaved(typingAt wordsPerMinute: Int) -> Double {
+            max(0, Double(words) / Double(max(wordsPerMinute, 1)) - spoken / 60)
+        }
     }
 
     /// The last `days` days, today included.
