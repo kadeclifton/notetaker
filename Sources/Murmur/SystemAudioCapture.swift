@@ -67,6 +67,9 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     /// Everything captured since the last call.
     func takeRecorded() -> [Float] { buffer.drain() }
 
+    /// ScreenCaptureKit skips stretches of silence, so a gap here does not mean capture stopped.
+    var secondsSinceAudio: Double? { nil }
+
     // MARK: SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

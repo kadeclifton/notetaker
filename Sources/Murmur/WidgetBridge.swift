@@ -8,18 +8,20 @@ import MurmurCore
 /// meetings starting or stopping redraw at once, dictation stats at most every few minutes.
 @MainActor
 final class WidgetBridge {
-    static let reloadInterval: TimeInterval = 5 * 60
+    private static let reloadInterval: TimeInterval = 5 * 60
     private var lastReload: Date?
     private var pendingReload: Task<Void, Never>?
     private var lastWritten: WidgetSnapshot?
 
-    /// Nil in builds not signed with a Developer ID, which have no app group; the widget then asks
-    /// you to open Murmur.
-    private static let fileURL: URL? = {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: WidgetSnapshot.appGroupKey) as? String, !group.isEmpty,
-              let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
-        return folder.appendingPathComponent(WidgetSnapshot.fileName)
+    /// The app group's folder, shared with the widget. Nil in builds not signed with a Developer ID,
+    /// which have no app group; the widget then asks you to open Murmur.
+    private static let containerURL: URL? = {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: WidgetSnapshot.appGroupKey) as? String, !group.isEmpty
+        else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }()
+
+    private static var fileURL: URL? { containerURL?.appendingPathComponent(WidgetSnapshot.fileName) }
 
     var isAvailable: Bool { Self.fileURL != nil }
 
@@ -51,6 +53,16 @@ final class WidgetBridge {
             self.pendingReload = nil
             self.reload()
         }
+    }
+
+    /// Deletes everything in the app group's folder (the widget's numbers), for Remove Murmur.
+    static func removeData() {
+        guard let folder = containerURL else { return }
+        let fm = FileManager.default
+        for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? fm.removeItem(at: item)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func reload() {

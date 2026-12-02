@@ -16,10 +16,5 @@ enum AppIdentity {
     static func page(_ path: String) -> URL? {
         repository.flatMap { URL(string: "https://github.com/\($0)/\(path)") }
     }
-
-    /// The bundle ID macOS knows Murmur by (permissions, settings); a placeholder when unbundled.
-    static var bundleID: String {
-        Bundle.main.bundleIdentifier ?? "local.murmur"
-    }
 }
 #endif

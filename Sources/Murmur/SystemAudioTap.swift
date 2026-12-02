@@ -10,6 +10,9 @@ protocol CallAudioSource: AnyObject, Sendable {
     func stop() async
     /// Everything captured since the last call.
     func takeRecorded() -> [Float]
+    /// Seconds since any audio arrived, silence included; nil for a source that skips silence,
+    /// where a pause says nothing.
+    var secondsSinceAudio: Double? { get }
     /// Called on a background queue if capture stops by itself.
     var onStop: (@Sendable (Error) -> Void)? { get set }
 }
@@ -47,14 +50,32 @@ final class SystemAudioTap: CallAudioSource, @unchecked Sendable {
     var onStop: (@Sendable (Error) -> Void)?
 
     func start() async throws {
-        try queue.sync { try startOnQueue() }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                do {
+                    try self.startOnQueue()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     func stop() async {
-        queue.sync { tearDown() }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.tearDown()
+                continuation.resume()
+            }
+        }
     }
 
     func takeRecorded() -> [Float] { buffer.drain() }
+
+    /// A running tap delivers buffers all the time, silent ones included, so a long gap means it
+    /// stopped: for example when the sound output it was clocked by went away mid-call.
+    var secondsSinceAudio: Double? { buffer.secondsSinceAppend }
 
     private func startOnQueue() throws {
         guard procID == nil else { return }
@@ -100,6 +121,8 @@ final class SystemAudioTap: CallAudioSource, @unchecked Sendable {
                 let samples = resampler.convert(pcm)
                 samples.withUnsafeBufferPointer { sink.append($0) }
             }, "audio callback")
+            // Counts the time without audio (`secondsSinceAudio`) from now.
+            buffer.reset()
             try check(AudioDeviceStart(aggregateID, procID), "start")
         } catch {
             tearDown()

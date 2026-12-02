@@ -19,12 +19,14 @@ final class GlobalShortcut {
         Self.nextID += 1
     }
 
-    /// "ctrl+option+v"; "" turns it off. False when it is not a valid shortcut or is taken.
+    /// "ctrl+option+v"; "" turns it off. False when it is not a valid shortcut or is taken. It needs
+    /// ⌃, ⌥ or ⌘: with ⇧ alone, "shift+v" would take every capital V typed in any app.
     @discardableResult
     func register(_ shortcut: String, action: @escaping () -> Void) -> Bool {
         unregister()
         guard !shortcut.isEmpty, let spec = try? HotkeySpec.parse(shortcut),
-              case let .shortcut(keyCode, modifiers, _) = spec, !modifiers.isEmpty else { return false }
+              case let .shortcut(keyCode, modifiers, _) = spec,
+              !modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
         var carbon: UInt32 = 0
         if modifiers.contains(.command) { carbon |= UInt32(cmdKey) }
         if modifiers.contains(.option) { carbon |= UInt32(optionKey) }

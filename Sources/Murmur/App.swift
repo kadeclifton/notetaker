@@ -7,7 +7,8 @@ enum MurmurApp {
     @MainActor
     static func main() {
         let app = NSApplication.shared
-        // `Murmur --snapshots <folder>`: the screenshot tests, instead of the app (see Snapshots).
+        // `Murmur --snapshots <folder>`: the screenshot tests, instead of the app (see Snapshots). They
+        // stay in release builds because CI runs them on the release build it ships.
         if let folder = Snapshots.folder() {
             let delegate = SnapshotDelegate(folder: folder)
             app.delegate = delegate

@@ -50,7 +50,7 @@ final class TextInserter {
             }
             pasteboard.setString(text, forType: .string)
             let ourChange = pasteboard.changeCount
-            postCommandV()
+            postCommand("v", fallback: kVK_ANSI_V)
             if let saved {
                 // Give the target app time to read the pasteboard before putting the old contents back.
                 // This wait must run in full even if the job is cancelled (Esc): the Cmd-V is already
@@ -146,7 +146,7 @@ final class TextInserter {
         let pasteboard = NSPasteboard.general
         let saved = snapshot(pasteboard)
         let before = pasteboard.changeCount
-        postCommand("c")
+        postCommand("c", fallback: kVK_ANSI_C)
         // Browsers and Electron apps take a moment to put the copy on the pasteboard.
         for _ in 0..<15 where pasteboard.changeCount == before {
             await Self.pause(milliseconds: 20)
@@ -165,17 +165,6 @@ final class TextInserter {
         for _ in 0..<50 {
             if CGEventSource.flagsState(.hidSystemState).intersection(modifiers).isEmpty { return }
             await Self.pause(milliseconds: 20)
-        }
-    }
-
-    private func postCommand(_ character: String) {
-        let source = CGEventSource(stateID: .hidSystemState)
-        guard let key = Self.keyCode(for: character) ?? (character == "c" ? CGKeyCode(kVK_ANSI_C) : nil) else { return }
-        for keyDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: keyDown) else { continue }
-            event.flags = .maskCommand
-            event.setIntegerValueField(.eventSourceUserData, value: HotkeyMonitor.syntheticEventMarker)
-            event.post(tap: .cghidEventTap)
         }
     }
 
@@ -200,25 +189,14 @@ final class TextInserter {
 
     /// ⌘Z in the frontmost app: takes back a paste in one step ("scratch that").
     func postUndo() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let z = Self.keyCode(for: "z") ?? CGKeyCode(kVK_ANSI_Z)
-        for keyDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: z, keyDown: keyDown) else { continue }
-            event.flags = .maskCommand
-            event.setIntegerValueField(.eventSourceUserData, value: HotkeyMonitor.syntheticEventMarker)
-            event.post(tap: .cghidEventTap)
-        }
+        postCommand("z", fallback: kVK_ANSI_Z)
     }
 
-    private func postCommandV() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let v = Self.keyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V)
-        for keyDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: keyDown) else { continue }
-            event.flags = .maskCommand
-            event.setIntegerValueField(.eventSourceUserData, value: HotkeyMonitor.syntheticEventMarker)
-            event.post(tap: .cghidEventTap)
-        }
+    /// ⌘ and the key that types `character` in the current keyboard layout, or the `fallback` key
+    /// code (from Carbon's kVK_ANSI_ constants) on a layout without it.
+    private func postCommand(_ character: String, fallback: Int) {
+        let key = Self.keyCode(for: character) ?? CGKeyCode(fallback)
+        postKey(key, flags: .maskCommand, source: CGEventSource(stateID: .hidSystemState))
     }
 
     private func typeText(_ text: String) async {
@@ -226,7 +204,7 @@ final class TextInserter {
         for piece in Keystrokes.pieces(for: text) {
             switch piece {
             case .newline:
-                postKey(CGKeyCode(kVK_Return), source: source)
+                postKey(CGKeyCode(kVK_Return), flags: [], source: source)
             case let .text(units):
                 for keyDown in [true, false] {
                     guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
@@ -251,10 +229,11 @@ final class TextInserter {
         }.value
     }
 
-    private func postKey(_ code: CGKeyCode, source: CGEventSource?) {
+    /// A key press and release, marked so Murmur's own keyboard tap ignores them.
+    private func postKey(_ code: CGKeyCode, flags: CGEventFlags, source: CGEventSource?) {
         for keyDown in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: keyDown) else { continue }
-            event.flags = []
+            event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: HotkeyMonitor.syntheticEventMarker)
             event.post(tap: .cghidEventTap)
         }
@@ -283,6 +262,25 @@ final class TextInserter {
             }
             return nil
         }
+    }
+}
+
+/// The title of an app's focused window, through Accessibility. Tells Gmail from ChatGPT when both
+/// are "Google Chrome".
+enum FocusedWindow {
+    static func title(of app: NSRunningApplication?) -> String? {
+        guard let pid = app?.processIdentifier, Permissions.accessibility else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        // A hung app must not hold up the recording.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        var title: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success else {
+            return nil
+        }
+        return (title as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 #endif

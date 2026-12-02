@@ -2,9 +2,9 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
-import ServiceManagement
 
-/// The three privacy permissions Murmur needs, and shortcuts to the right Settings pane.
+/// The privacy permissions Murmur needs (Accessibility, Input Monitoring, the microphone, and
+/// screen and system audio recording for meeting notes), and shortcuts to the right Settings pane.
 enum Permissions {
     /// Posting Cmd-V / keystrokes into other apps, and swallowing a shortcut hotkey.
     static var accessibility: Bool { AXIsProcessTrusted() }
@@ -13,7 +13,6 @@ enum Permissions {
     static var inputMonitoring: Bool { CGPreflightListenEventAccess() }
 
     static var microphone: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
-
 
     /// Shows the system prompt that adds Murmur to the Accessibility list.
     static func promptAccessibility() {
@@ -43,7 +42,6 @@ enum Permissions {
     }
 }
 
-/// Launch at login through SMAppService (macOS 13+). Needs the app to be a real .app bundle.
 extension Permissions {
     @MainActor private static var reopenWatch: Process?
 
@@ -75,20 +73,6 @@ extension Permissions {
     static func cancelReopen() {
         reopenWatch?.terminate()
         reopenWatch = nil
-    }
-}
-
-enum LoginItem {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
-
-    static var needsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
-
-    static func set(_ enabled: Bool) throws {
-        if enabled {
-            try SMAppService.mainApp.register()
-        } else {
-            try SMAppService.mainApp.unregister()
-        }
     }
 }
 #endif
