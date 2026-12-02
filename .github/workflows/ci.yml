@@ -191,3 +191,5 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           python3 -m py_compile scripts/*.py
+      - name: The speech models' hashes match Hugging Face
+        run: python3 scripts/check-model-hashes.py

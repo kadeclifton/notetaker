@@ -92,8 +92,9 @@ on macOS must be named after the signing team, so only Developer ID builds have 
 
 The updater asks GitHub's API for the newest release (or pre-release, on the Beta channel), compares
 versions, and downloads the release's zip in the background. Before it offers to restart, it checks
-that the download came from GitHub over https, that the new app is signed by the same team and has
-the same bundle ID, and that it passes `codesign --verify` and Gatekeeper. The "What's New" list it
+that the download came from GitHub over https, that the new app carries the release's version and
+the same bundle ID, that it is signed by the same team through Apple's Developer ID chain, and that it
+passes `codesign --verify` and Gatekeeper. The "What's New" list it
 shows comes from the release notes, which come from [CHANGELOG.md](../CHANGELOG.md); see
 [RELEASING.md](RELEASING.md).
 

@@ -43,8 +43,8 @@ Murmur is a Swift package with no third-party Swift dependencies.
   tests run on Linux as well as macOS.
 - **A thin native app around it.** `Murmur` is the AppKit and SwiftUI app: the event tap, the
   microphone and the call's audio (a Core Audio tap on macOS 14.2 and later), text insertion, the
-  panel, the pill and the windows. `MurmurWidgets` is a sandboxed WidgetKit extension that shares its views with the app's
-  screenshot tests.
+  panel, the pill and the windows. `MurmurWidgets` is a sandboxed WidgetKit extension that shares
+  its views with the app's screenshot tests.
 - **Every change goes through CI.** Unit tests on macOS and in a Linux container. Screenshot tests
   that open every window and state with sample data on macOS 26 and macOS 15 and fail if any of
   them draws nothing. Checks of the bundle, the widget extension, the entitlements and the
@@ -56,8 +56,9 @@ Murmur is a Swift package with no third-party Swift dependencies.
   hardened runtime, notarizes and staples the app and the disk image, writes the release notes from
   [CHANGELOG.md](CHANGELOG.md), and publishes them with SHA-256 checksums.
 - **A careful updater.** Murmur downloads a new release in the background and installs it only if
-  it came from GitHub over https, is signed by the same team, has the same bundle ID, and passes
-  `codesign --verify` and Gatekeeper.
+  it came from GitHub over https, carries the release's version and the same bundle ID, is signed by
+  the same team through Apple's Developer ID chain, and passes `codesign --verify` and Gatekeeper.
+  Speech models are checked against pinned SHA-256 hashes.
 - **Easy on a laptop, easy to read.** Murmur doesn't keep waking up in the background while you're
   not dictating, and it frees the speech model's memory when idle. Every text color meets WCAG AA
   contrast in light and dark.
