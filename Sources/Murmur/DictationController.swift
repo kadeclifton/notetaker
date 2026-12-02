@@ -918,7 +918,7 @@ final class DictationController {
     /// After an update, System Settings can show Murmur switched on while the grant belongs to the
     /// previous build. Clearing Murmur's entries lets macOS ask again for this build.
     func resetPermissions() {
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.github.kadeclifton.murmur"
+        let bundleID = AppIdentity.bundleID
         for service in ["Accessibility", "ListenEvent", "ScreenCapture", "AudioCapture"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
@@ -957,7 +957,7 @@ final class DictationController {
         cancelEverything()
         WhisperServer.stopShared()
         try? LoginItem.set(false)
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.github.kadeclifton.murmur"
+        let bundleID = AppIdentity.bundleID
         for service in ["Accessibility", "ListenEvent", "ScreenCapture", "AudioCapture", "Microphone"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")

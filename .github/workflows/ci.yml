@@ -74,7 +74,7 @@ jobs:
           codesign -d --entitlements - "$APPEX" 2>&1 | grep -q com.apple.security.app-sandbox
           # Whether macOS accepts it as a widget extension (an ad-hoc build may still be refused).
           pluginkit -a "$APPEX" || true
-          pluginkit -m -v -i com.github.kadeclifton.murmur.widgets || echo "pluginkit did not list the widget"
+          pluginkit -m -v -i "$(plutil -extract CFBundleIdentifier raw "$APPEX/Contents/Info.plist")" || echo "pluginkit did not list the widget"
       - name: Check the bundled whisper.cpp
         run: |
           du -sh build/Murmur.app build/Murmur.app/Contents/MacOS/*

@@ -44,7 +44,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public static let fileName = "widget.json"
     /// The `Info.plist` key holding the app group both Murmur and its widget use. Release builds
-    /// set it to "<Team ID>.com.github.kadeclifton.murmur"; builds without a Developer ID have none.
+    /// set it to "<Team ID>.<bundle ID>"; builds without a Developer ID have none.
     public static let appGroupKey = "MurmurAppGroup"
 
     public var wordsThisWeek: Int { week.reduce(0) { $0 + $1.words } }

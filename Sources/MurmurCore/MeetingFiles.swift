@@ -181,7 +181,7 @@ public struct Diagnostics: Sendable {
         }.joined(separator: "\n") + "\n"
     }
 
-    /// "/Users/kade/…" → "~/…", so the report does not carry a user name.
+    /// "/Users/alex/…" → "~/…", so the report does not carry a user name.
     static func redactHome(_ text: String, home: String = NSHomeDirectory()) -> String {
         guard !home.isEmpty, home != "/" else { return text }
         return text.replacingOccurrences(of: home, with: "~")

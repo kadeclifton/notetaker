@@ -21,7 +21,28 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/build/Murmur.app"
-BUNDLE_ID="com.github.kadeclifton.murmur"
+
+# Who publishes this build is derived, not written into the source: the GitHub repository CI is
+# building ($GITHUB_REPOSITORY), else this clone's origin remote. A fork builds under its own name
+# with no edits. The bundle ID is com.github.<owner>.murmur; the repository is where the updater
+# looks for releases and where Settings links to. MURMUR_REPOSITORY ("owner/name", or "" for none)
+# and MURMUR_BUNDLE_ID override both.
+remote_repository() {
+    local url
+    url="$(git -C "$ROOT" remote get-url origin 2>/dev/null)" || return 0
+    [[ "$url" == *github.com* ]] || return 0
+    url="${url%.git}"
+    sed -E 's#.*[:/]([^/:]+/[^/]+)$#\1#' <<<"$url"
+}
+REPOSITORY="${MURMUR_REPOSITORY-${GITHUB_REPOSITORY:-$(remote_repository)}}"
+if [[ -n "${MURMUR_BUNDLE_ID:-}" ]]; then
+    BUNDLE_ID="$MURMUR_BUNDLE_ID"
+elif [[ -n "$REPOSITORY" ]]; then
+    OWNER="$(printf '%s' "${REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-')"
+    BUNDLE_ID="com.github.$OWNER.murmur"
+else
+    BUNDLE_ID="local.murmur"
+fi
 
 IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
 DEVELOPER_ID="$(grep -o '"Developer ID Application: [^"]*"' <<<"$IDENTITIES" | head -1 | tr -d '"' || true)"
@@ -68,6 +89,10 @@ mkdir -p "$APPEX/Contents/MacOS"
 cp "$BIN_DIR/MurmurWidgets" "$APPEX/Contents/MacOS/MurmurWidgets"
 strip -x "$APPEX/Contents/MacOS/MurmurWidgets"
 cp "$ROOT/Resources/Widgets-Info.plist" "$APPEX/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$APP/Contents/Info.plist"
+plutil -replace CFBundleURLTypes.0.CFBundleURLName -string "$BUNDLE_ID" "$APP/Contents/Info.plist"
+plutil -replace MurmurRepository -string "$REPOSITORY" "$APP/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID.widgets" "$APPEX/Contents/Info.plist"
 
 # macOS 26 icons (light, dark, clear, tinted) are compiled from Resources/AppIcon.icon by Xcode's
 # actool, which needs Xcode 26 running on macOS 26. Otherwise the flat AppIcon.icns above is used,
@@ -157,6 +182,7 @@ if [[ -n "$APP_GROUP" ]]; then
 else
     ICON_NOTE="$ICON_NOTE, desktop widget (its numbers need a Developer ID build)"
 fi
+ICON_NOTE="$BUNDLE_ID, ${REPOSITORY:-no GitHub repository (updates off)}, $ICON_NOTE"
 if [[ "$IDENTITY" == "-" ]]; then
     echo "Built $APP (ad-hoc signed, $ICON_NOTE)"
     echo "Tip: run scripts/setup-signing.sh once so macOS permissions survive rebuilds."

@@ -10,8 +10,9 @@
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
+	<!-- scripts/build-app.sh sets these from the repository it builds: com.github.<owner>.murmur. -->
 	<key>CFBundleIdentifier</key>
-	<string>com.github.kadeclifton.murmur</string>
+	<string>local.murmur</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -26,6 +27,9 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<!-- "owner/name" on GitHub, set by scripts/build-app.sh: where updates and Settings' links point. -->
+	<key>MurmurRepository</key>
+	<string></string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -40,7 +44,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.github.kadeclifton.murmur</string>
+			<string>local.murmur</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>murmur</string>

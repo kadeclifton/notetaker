@@ -185,8 +185,9 @@ public struct UpdatesConfig: Codable, Equatable, Sendable {
     /// Look for a newer release on GitHub at launch and every few hours. Only the release list is
     /// fetched; nothing about you or your Mac is sent.
     public var checkAutomatically: Bool = true
-    /// The GitHub repository releases come from, "owner/name".
-    public var repository: String = "kadeclifton/notetaker"
+    /// The GitHub repository releases come from, "owner/name". Empty: the one this copy of Murmur
+    /// was built from.
+    public var repository: String = ""
     /// Also offer pre-releases ("v0.2.2-beta.1"), to test a version before everyone gets it.
     public var betaUpdates: Bool = false
 
@@ -355,7 +356,8 @@ extension Config {
       // only goes ahead if the download is signed by the same developer as this copy.
       "updates": {
         "checkAutomatically": true,
-        "repository": "kadeclifton/notetaker",
+        // Where releases come from, "owner/name". Empty: the repository this copy was built from.
+        "repository": "",
         // The update path: false = Release (tested versions), true = Beta (new versions first).
         "betaUpdates": false
       },

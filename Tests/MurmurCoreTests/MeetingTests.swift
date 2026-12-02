@@ -260,7 +260,7 @@ final class MeetingNoiseTests: XCTestCase {
 final class ShareableSummaryTests: XCTestCase {
     func testSummaryAsPlainText() throws {
         let text = MeetingNotes.markdown(title: "Meeting, Sep 30, 2026 at 9:00 AM", details: "**Length:** 20 min",
-                                         summary: "### Summary\n- Ship 0.2.3 Friday.\n\n### Action items\n- Kade: tag it.",
+                                         summary: "### Summary\n- Ship 0.2.3 Friday.\n\n### Action items\n- Alex: tag it.",
                                          transcript: MeetingTranscript())
         let file = try XCTUnwrap(MeetingFile.parse(text, url: URL(fileURLWithPath: "/tmp/m.md"), fallbackDate: Date()))
         XCTAssertEqual(file.shareableSummary, """
@@ -270,7 +270,7 @@ final class ShareableSummaryTests: XCTestCase {
         - Ship 0.2.3 Friday.
 
         Action items:
-        - Kade: tag it.
+        - Alex: tag it.
 
         """)
     }

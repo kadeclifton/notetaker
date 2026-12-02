@@ -8,8 +8,9 @@
 	<string>Murmur</string>
 	<key>CFBundleExecutable</key>
 	<string>MurmurWidgets</string>
+	<!-- scripts/build-app.sh sets it to the app's bundle ID + ".widgets". -->
 	<key>CFBundleIdentifier</key>
-	<string>com.github.kadeclifton.murmur.widgets</string>
+	<string>local.murmur.widgets</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

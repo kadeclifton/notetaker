@@ -1002,12 +1002,15 @@ private struct AboutTab: View {
                 if let failure = c.lastFailure {
                     Text("Last issue: " + failure).captionStyle().textSelection(.enabled)
                 }
-                HStack(spacing: Theme.Space.l) {
-                    Link("Privacy", destination: URL(string: "https://github.com/kadeclifton/notetaker/blob/main/PRIVACY.md")!)
-                    Link("Report a Problem", destination: URL(string: "https://github.com/kadeclifton/notetaker/issues/new/choose")!)
+                // Links into the repository this copy was built from; none for a build without one.
+                if let privacy = AppIdentity.page("blob/main/PRIVACY.md"), let issues = AppIdentity.page("issues/new/choose") {
+                    HStack(spacing: Theme.Space.l) {
+                        Link("Privacy", destination: privacy)
+                        Link("Report a Problem", destination: issues)
+                    }
+                    .themeFont(.callout)
+                    .tint(Theme.accentText)
                 }
-                .themeFont(.callout)
-                .tint(Theme.accentText)
             }
             Section {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {

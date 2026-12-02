@@ -26,7 +26,9 @@ final class Updater {
     /// Called when `state` changes, for the menu.
     var onChange: (() -> Void)?
 
-    private var repository = UpdatesConfig().repository
+    /// Where releases come from: the settings' choice, else the repository this copy was built
+    /// from. Nil for a build with neither, which then never checks.
+    private var repository = AppIdentity.repository
     private var includeBetas = false
     private var timer: Timer?
     private var checking = false
@@ -50,11 +52,11 @@ final class Updater {
 
     /// Checks shortly after launch and then every six hours, if the settings allow it.
     func configure(_ config: UpdatesConfig) {
-        repository = config.repository
+        repository = config.repository.isEmpty ? AppIdentity.repository : config.repository
         includeBetas = config.betaUpdates
         timer?.invalidate()
         timer = nil
-        guard config.checkAutomatically else { return }
+        guard config.checkAutomatically, repository != nil else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             await self?.check(userInitiated: false)
@@ -70,6 +72,12 @@ final class Updater {
         switch state {
         case .installing, .downloading: return
         default: break
+        }
+        guard let repository else {
+            if userInitiated {
+                set(.failed("This copy of Murmur was built without a GitHub repository, so it has nowhere to look for updates."))
+            }
+            return
         }
         checking = true
         defer { checking = false }
@@ -135,7 +143,8 @@ final class Updater {
     }
 
     func openReleasePage() {
-        let url = available?.page ?? URL(string: "https://github.com/\(repository)/releases/latest")!
+        guard let url = available?.page ?? repository.flatMap({ URL(string: "https://github.com/\($0)/releases/latest") })
+        else { return }
         NSWorkspace.shared.open(url)
     }
 

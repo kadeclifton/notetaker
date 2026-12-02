@@ -49,7 +49,7 @@ final class ConfigTextTests: XCTestCase {
 
     func testAddsAMissingKeyAndReplacesArrays() throws {
         let text = "{\n  // mine\n  \"hotkey\": \"fn\"\n}\n"
-        let snippets = [Snippet(say: "sig", insert: "Best,\n\"Kade\" / home")]
+        let snippets = [Snippet(say: "sig", insert: "Best,\n\"Alex\" / home")]
         let json = ConfigFileEdit.json(snippets)
         let added = try XCTUnwrap(ConfigFileEdit.settingTopLevel("snippets", json: json, in: text) { $0.snippets == snippets })
         XCTAssertTrue(added.contains("// mine"))
@@ -167,13 +167,13 @@ final class PipelineCommandTests: XCTestCase {
     private func run(_ heard: String, commands: Bool = true) async throws -> PipelineResult {
         let cleaner = FakeCleaner { _ in "CLEANED" }
         let pipeline = DictationPipeline(transcriber: FakeTranscriber(text: heard), cleaner: cleaner, language: nil, prompt: nil,
-                                         snippets: [Snippet(say: "sign off", insert: "Best,\nKade")], voiceCommands: commands)
+                                         snippets: [Snippet(say: "sign off", insert: "Best,\nAlex")], voiceCommands: commands)
         return try await pipeline.run(samples: [Float](repeating: 0.1, count: 16000), context: CleanupContext())
     }
 
     func testSnippetSkipsCleanup() async throws {
         let result = try await run("Sign off.")
-        XCTAssertEqual(result.text, "Best,\nKade")
+        XCTAssertEqual(result.text, "Best,\nAlex")
         XCTAssertEqual(result.command, .snippet)
         XCTAssertNil(result.cleanupSeconds)
     }
