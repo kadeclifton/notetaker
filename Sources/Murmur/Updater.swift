@@ -95,6 +95,12 @@ final class Updater {
         do {
             let latest = try await UpdateChecker(repository: repository).latest(includeBetas: includeBetas)
             if UpdateChecker.isNewer(latest, than: currentVersion) {
+                // This release was downloaded before and failed its checks: offer it, but don't fetch
+                // it again in the background every few hours. Asking for it still tries again.
+                if !userInitiated, latest.tag == Self.rejectedTag {
+                    if available == nil { set(.available(latest)) }
+                    return
+                }
                 if case let .ready(release, app) = previous {
                     // Already downloaded: keep it ready. An older download makes way for this one.
                     if release.tag == latest.tag {
@@ -126,6 +132,8 @@ final class Updater {
                 self.set(.ready(release, app: newApp))
                 if thenRestart { self.restartToUpdate() }
             } catch {
+                // A download that failed its checks would fail them again; a network error may not.
+                if error is Rejected { Self.rejectedTag = release.tag }
                 if userInitiated || thenRestart {
                     self.set(.failed("Update failed: \(Self.describe(error)) You can download it from the release page instead."))
                 } else {
@@ -166,11 +174,17 @@ final class Updater {
     /// Downloads the release into a folder of its own in the temporary folder, unpacks it and
     /// checks it. Returns the app; the folder is deleted when anything fails.
     private func downloadAndVerify(_ release: ReleaseInfo) async throws -> URL {
+        // Without a Developer ID of its own this copy can never verify a download, so don't fetch one.
+        guard Self.teamIdentifier(of: Bundle.main.bundleURL) != nil else { throw Rejected(reason: Self.unsignedCopy) }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent(Self.workPrefix + UUID().uuidString)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         do {
             let newApp = try await download(release, into: work)
-            try await verify(newApp, as: release)
+            do {
+                try await verify(newApp, as: release)
+            } catch {
+                throw Rejected(reason: error)
+            }
             return newApp
         } catch {
             try? FileManager.default.removeItem(at: work)
@@ -193,12 +207,19 @@ final class Updater {
         return newApp
     }
 
+    /// Why an ad-hoc or self-signed copy cannot take updates by itself.
+    private static let unsignedCopy =
+        MessageError("this copy of Murmur is not signed with a Developer ID, so it cannot verify the update.")
+
+    /// A download that failed its checks, as opposed to one that could not be fetched.
+    private struct Rejected: Error {
+        let reason: Error
+    }
+
     /// The whole point: only an app from the same developer, intact and notarized, and the release
     /// it was published as, replaces this one.
     private func verify(_ newApp: URL, as release: ReleaseInfo) async throws {
-        guard let ours = Self.teamIdentifier(of: Bundle.main.bundleURL) else {
-            throw MessageError("this copy of Murmur is not signed with a Developer ID, so it cannot verify the update.")
-        }
+        guard let ours = Self.teamIdentifier(of: Bundle.main.bundleURL) else { throw Self.unsignedCopy }
         guard Self.teamIdentifier(of: newApp) == ours else {
             throw MessageError("the download is not signed by the same developer.")
         }
@@ -245,7 +266,26 @@ final class Updater {
 
     // MARK: Helpers
 
-    private static let workPrefix = "MurmurUpdate-"
+    nonisolated private static let workPrefix = "MurmurUpdate-"
+
+    /// The release whose download failed its checks, so background checks leave it alone.
+    private static var rejectedTag: String? {
+        get { UserDefaults.standard.string(forKey: "updateRejectedTag") }
+        set { UserDefaults.standard.set(newValue, forKey: "updateRejectedTag") }
+    }
+
+    /// Deletes update downloads left in the temporary folder by a crash or a quit mid-download.
+    /// Run at launch, when none can be in use.
+    nonisolated static func sweepLeftovers() {
+        let prefix = workPrefix
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            for item in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+            where item.lastPathComponent.hasPrefix(prefix) {
+                try? fm.removeItem(at: item)
+            }
+        }
+    }
 
     /// Deletes the temporary folder a downloaded update came in.
     private static func discardDownload(_ app: URL) {
@@ -297,6 +337,7 @@ final class Updater {
     }
 
     private static func describe(_ error: Error) -> String {
+        if let error = error as? Rejected { return describe(error.reason) }
         if let error = error as? MessageError { return error.description }
         if let error = error as? UpdateError { return error.description }
         if let error = error as? URLError { return error.localizedDescription + "." }

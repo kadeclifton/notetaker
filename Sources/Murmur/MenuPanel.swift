@@ -313,6 +313,9 @@ private struct MeetingTile: View {
     let shortcut: String?
     let actions: MenuActions
     @Environment(\.menuHighlight) private var highlight
+    /// False while the panel is closed. Its state is not refreshed then, so a meeting that ended
+    /// meanwhile would keep a clock ticking in a hidden window; it shows still text instead.
+    @Environment(\.animationsRunning) private var running
 
     var body: some View {
         switch meeting {
@@ -339,7 +342,14 @@ private struct MeetingTile: View {
             Button(action: actions.stopMeeting) {
                 TileContent(symbol: "stop.fill", on: true, color: Theme.recording) {
                     Text("Recording").themeFont(.headline).lineLimit(1)
-                    Text(since, style: .timer).themeFont(.caption).monospacedDigit().foregroundStyle(Theme.secondaryText)
+                    Group {
+                        if running {
+                            Text(since, style: .timer)
+                        } else {
+                            Text(MeetingTranscript.clock(Date().timeIntervalSince(since)))
+                        }
+                    }
+                    .themeFont(.caption).monospacedDigit().foregroundStyle(Theme.secondaryText)
                 }
             }
             .buttonStyle(TileButtonStyle())

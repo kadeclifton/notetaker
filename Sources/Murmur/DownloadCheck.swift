@@ -18,6 +18,12 @@ enum DownloadCheck {
         return min(1, Double(written) / Double(max(total, 1)))
     }
 
+    /// Whether progress has moved far enough since `previous` to redraw for: a whole percent, or the
+    /// end. URLSession reports every chunk, far more often than a progress bar can show.
+    static func isWorthReporting(_ fraction: Double, after previous: Double) -> Bool {
+        fraction - previous >= 0.01 || (fraction >= 1 && previous < 1)
+    }
+
     /// Throws unless the finished download is the real file: the server said 200, it is bigger than
     /// `minimumBytes` (anything smaller is an error page), and its SHA-256 matches when one is known.
     static func verify(_ file: URL, response: URLResponse?, minimumBytes: Int64, sha256 expected: String?) throws {

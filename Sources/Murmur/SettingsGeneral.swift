@@ -57,11 +57,11 @@ struct GeneralTab: View {
                 Toggle("Dictation on", isOn: Binding(get: { controller.enabled }, set: { controller.enabled = $0 }))
                 // macOS may answer "needs approval" rather than turn it on: redraw so the switch and
                 // the note below show what it really did.
-                Toggle("Launch at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { on in
+                Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { on in
                     _ = try? LoginItem.set(on)
                     model.refresh()
                 }))
-                if LoginItem.needsApproval {
+                if model.loginNeedsApproval {
                     InlineMessage(kind: .warning, text: "Approve Murmur in System Settings → General → Login Items.")
                 }
                 Toggle("Sounds", isOn: model.fileSetting("feedback", "sounds", \.feedback.sounds))

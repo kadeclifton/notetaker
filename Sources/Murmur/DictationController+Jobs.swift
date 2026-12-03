@@ -55,7 +55,11 @@ extension DictationController {
                 await previous?.value
                 try Task.checkCancellation()
                 guard let self else { return }
-                if let problem = result.cleanupProblem { self.lastFailure = problem }
+                if let problem = result.cleanupProblem {
+                    self.lastFailure = problem
+                    // Ollama or LM Studio may have quit or moved: look again for the next dictation.
+                    self.detectLocalLLM()
+                }
                 self.lastTiming = Self.describeTiming(result, cleaner: pipeline.cleaner?.name)
                 // Each cleanup request resets Ollama's timer to its 5-minute default; set ours again.
                 if result.cleanupSeconds != nil { self.keepCleanupModelLoaded() }
@@ -86,9 +90,17 @@ extension DictationController {
                 guard let self else { return }
                 self.finishJob(id, message: nil)
                 if !Self.isCancellation(error) { self.fail("\(error)") }
+                if Self.isConnectionError(error) { self.detectLocalLLM() }
             }
         }
         track(job, id: id)
+    }
+
+    /// A server that could not be reached, such as a local model server that has quit.
+    static func isConnectionError(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.cannotConnectToHost, .networkConnectionLost, .cannotFindHost, .notConnectedToInternet, .timedOut]
+            .contains(code)
     }
 
     /// Hotkey + ⇧: what was said is an instruction for the selected text, which is replaced.
@@ -155,6 +167,7 @@ extension DictationController {
             } catch {
                 self.finishJob(id, message: nil)
                 if !Self.isCancellation(error) { self.fail("\(error)") }
+                if Self.isConnectionError(error) { self.detectLocalLLM() }
             }
         }
         track(job, id: id)

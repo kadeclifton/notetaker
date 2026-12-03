@@ -124,6 +124,24 @@ final class CoreMLInstaller: ObservableObject {
     nonisolated private static func discard(_ url: URL) {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }
     }
+
+    /// Deletes what an install or removal cut short by a crash or a quit left behind: half-unpacked
+    /// and removed encoders in the models folder (they can be a gigabyte), and downloaded zips in the
+    /// temporary folder. Run at launch, when none can be in use.
+    nonisolated static func sweepLeftovers() {
+        let models = AppPaths.directory.appendingPathComponent("models", isDirectory: true)
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            for item in (try? fm.contentsOfDirectory(at: models, includingPropertiesForKeys: nil)) ?? []
+            where item.lastPathComponent.hasPrefix(".coreml-") {
+                try? fm.removeItem(at: item)
+            }
+            for item in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+            where item.lastPathComponent.hasPrefix("murmur-coreml-") && item.pathExtension == "zip" {
+                try? fm.removeItem(at: item)
+            }
+        }
+    }
 }
 
 /// Runs on URLSession's queue; checks and keeps the downloaded file (it is deleted when the
@@ -135,6 +153,8 @@ private final class CoreMLDownloadDelegate: NSObject, URLSessionDownloadDelegate
     weak var owner: CoreMLInstaller?
     private var kept: URL?
     private var failure: String?
+    /// The last progress sent to the main thread: whole percents only (see `DownloadCheck`).
+    private var reported = -1.0
 
     init(expectedBytes: Int64, sha256: String?, token: UUID, owner: CoreMLInstaller) {
         self.expectedBytes = expectedBytes
@@ -147,6 +167,8 @@ private final class CoreMLDownloadDelegate: NSObject, URLSessionDownloadDelegate
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         let fraction = DownloadCheck.fraction(written: totalBytesWritten, expected: totalBytesExpectedToWrite,
                                               fallback: expectedBytes)
+        guard DownloadCheck.isWorthReporting(fraction, after: reported) else { return }
+        reported = fraction
         let token = self.token
         let owner = self.owner
         DispatchQueue.main.async {

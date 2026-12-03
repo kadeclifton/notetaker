@@ -137,8 +137,8 @@ final class MeetingRecorder {
                 warnings.append("\(error)")
                 // Most failures here are a missing permission; a Mac without a display is not one.
                 if !Self.isMissingDisplay(error) {
-                    Permissions.reopenIfQuit()
-                    Permissions.open(.screenRecording)
+                    // Once per launch, not at every meeting start.
+                    Permissions.offerScreenRecording()
                 }
             case nil:
                 break

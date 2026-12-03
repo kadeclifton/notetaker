@@ -198,6 +198,9 @@ final class SettingsModel: ObservableObject {
     private var monitor: Any?
     private var pendingModifier: UInt16?
     private var sawKeyWithModifier = false
+    /// Launch at login as macOS last said, read once per refresh rather than at every redraw.
+    private(set) var launchAtLogin = false
+    private(set) var loginNeedsApproval = false
 
     init(controller: DictationController) {
         self.controller = controller
@@ -209,6 +212,9 @@ final class SettingsModel: ObservableObject {
             loadedSnippets = controller.snippets
             snippets = loadedSnippets.map(SnippetDraft.init)
         }
+        let login = LoginItem.state()
+        launchAtLogin = login.enabled
+        loginNeedsApproval = login.needsApproval
         revision += 1
     }
 

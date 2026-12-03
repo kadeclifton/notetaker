@@ -225,7 +225,12 @@ private final class TapContext: @unchecked Sendable {
         case let .modifier(key):
             if type == .flagsChanged {
                 if keyCode == key.keyCode {
-                    setHotkey(down: key.isDown(flags: flags))
+                    let down = key.isDown(flags: flags)
+                    // A press while the hotkey still counts as held means its release was missed
+                    // (the controller may already have ended that hold): start over, so this
+                    // press counts as a new one rather than being lost.
+                    if down && hotkeyIsDown { setHotkey(down: false) }
+                    setHotkey(down: down)
                 } else if hotkeyIsDown && !key.isDown(flags: flags) {
                     setHotkey(down: false)
                 }

@@ -44,19 +44,7 @@ struct SpeechTab: View {
                         .captionStyle()
                 }
                 if controller.usesLocalWhisper {
-                    Picker("Speech model", selection: Binding(
-                        get: { controller.currentWhisperModel?.id ?? "" },
-                        set: { id in if let option = WhisperModelOption.catalog.first(where: { $0.id == id }) { controller.selectWhisperModel(option) } })) {
-                        if controller.currentWhisperModel == nil { Text("Custom").tag("") }
-                        ForEach(WhisperModelOption.catalog, id: \.id) { option in
-                            let installed = FileManager.default.fileExists(atPath: option.localURL().path)
-                            Text(option.title + (installed ? "" : " · \(option.megabytes) MB download")).tag(option.id)
-                        }
-                    }
-                    .disabled(controller.downloader.isDownloading)
-                    if case let .downloading(option, progress) = controller.downloader.state {
-                        ProgressView("Downloading \(option.title)…", value: progress)
-                    }
+                    SpeechModelPicker(controller: controller, downloader: controller.downloader)
                     NeuralEngineRow(controller: controller, installer: controller.coreML)
                     if controller.keepsSpeechModelLoaded {
                         Picker("Free memory when idle", selection: Binding(get: { controller.unloadAfterMinutes },
@@ -153,6 +141,28 @@ struct SpeechTab: View {
                 ? "Built into macOS: no model to download, light on battery, no memory used while idle, and your words show as you talk. Vocabulary is Whisper's; corrections work with both."
                 : "Needs macOS 26 or later. Pick Whisper on this Mac."
         case .groq, .openai: return "Sent to \(engine == .groq ? "Groq" : "OpenAI") with your API key."
+        }
+    }
+}
+
+/// The speech model to use, and its download's progress, which redraws as the download moves.
+private struct SpeechModelPicker: View {
+    let controller: DictationController
+    @ObservedObject var downloader: ModelDownloader
+
+    var body: some View {
+        Picker("Speech model", selection: Binding(
+            get: { controller.currentWhisperModel?.id ?? "" },
+            set: { id in if let option = WhisperModelOption.catalog.first(where: { $0.id == id }) { controller.selectWhisperModel(option) } })) {
+            if controller.currentWhisperModel == nil { Text("Custom").tag("") }
+            ForEach(WhisperModelOption.catalog, id: \.id) { option in
+                let installed = FileManager.default.fileExists(atPath: option.localURL().path)
+                Text(option.title + (installed ? "" : " · \(option.megabytes) MB download")).tag(option.id)
+            }
+        }
+        .disabled(downloader.isDownloading)
+        if case let .downloading(option, progress) = downloader.state {
+            ProgressView("Downloading \(option.title)…", value: progress)
         }
     }
 }

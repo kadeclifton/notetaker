@@ -11,7 +11,11 @@ final class SetupWindowController {
     private let controller: DictationController
     private var window: NSWindow?
     private var refreshTimer: Timer?
+    private var observers: [NSObjectProtocol] = []
     private let model = SetupModel()
+
+    /// How often the window looks again while it is the one you are using.
+    private static let refreshInterval: TimeInterval = 3
 
     init(controller: DictationController) {
         self.controller = controller
@@ -28,37 +32,69 @@ final class SetupWindowController {
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
+            // Permissions change in System Settings and installs finish in Terminal: look again the
+            // moment you come back to this window.
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window,
+                                                queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cameBack() }
+            })
+            observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cameBack() }
+            })
         }
         NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
-        refreshTimer?.invalidate()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refresh() }
-        }
+        startPolling()
     }
 
-    /// Permissions change in System Settings, not in Murmur, so poll while the window is open.
-    private func refresh() {
-        guard window?.isVisible ?? true else {
+    private func cameBack() {
+        guard let window, window.isVisible else { return }
+        refresh()
+        startPolling()
+    }
+
+    /// Every few seconds, and only while this window is the key one: a window left open in the
+    /// background costs nothing, and once everything works (and a dictation has gone in) it stops.
+    private func startPolling() {
+        guard refreshTimer == nil, !(model.ready && model.tried) else { return }
+        let timer = Timer(timeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    private func poll() {
+        guard let window, window.isVisible, !(model.ready && model.tried) else {
             refreshTimer?.invalidate()
             refreshTimer = nil
             return
         }
-        model.usesLocalWhisper = controller.usesLocalWhisper
-        model.whisperInstalled = controller.whisperInstalled
-        model.homebrewInstalled = Homebrew.isInstalled
-        model.modelInstalled = controller.whisperModelInstalled
-        model.currentModel = controller.currentWhisperModel
-        model.microphone = Permissions.microphone == .authorized
-        model.accessibility = Permissions.accessibility
-        model.inputMonitoring = Permissions.inputMonitoring && controller.hotkeyIsListening
-        model.hotkey = controller.hotkeyDescription
-        model.cleanup = controller.cleanerName
-        model.compose = controller.composerName
-        model.localLLM = controller.localLLM.map { "\($0.server): \($0.models.joined(separator: ", "))" }
-        model.launchAtLogin = LoginItem.isEnabled
-        model.tried = UserDefaults.standard.bool(forKey: DictationController.firstDictationKey)
-        model.lastIssue = controller.lastFailure
+        if window.isKeyWindow { refresh() }
+    }
+
+    /// Reads every step's state. Each value is set only when it changed, so nothing redraws otherwise.
+    private func refresh() {
+        update(\.usesLocalWhisper, controller.usesLocalWhisper)
+        update(\.whisperInstalled, controller.whisperInstalled)
+        update(\.homebrewInstalled, Homebrew.isInstalled)
+        update(\.modelInstalled, controller.whisperModelInstalled)
+        update(\.currentModel, controller.currentWhisperModel)
+        update(\.microphone, Permissions.microphone == .authorized)
+        update(\.accessibility, Permissions.accessibility)
+        update(\.inputMonitoring, Permissions.inputMonitoring && controller.hotkeyIsListening)
+        update(\.hotkey, controller.hotkeyDescription)
+        update(\.cleanup, controller.cleanerName)
+        update(\.compose, controller.composerName)
+        update(\.localLLM, controller.localLLM.map { "\($0.server): \($0.models.joined(separator: ", "))" })
+        update(\.launchAtLogin, LoginItem.isEnabled)
+        update(\.tried, UserDefaults.standard.bool(forKey: DictationController.firstDictationKey))
+        update(\.lastIssue, controller.lastFailure)
+        // The screenshot tests' controller never starts: nothing here may change this Mac's settings.
+        guard controller.isStarted else { return }
         if model.ready && !UserDefaults.standard.bool(forKey: "setupCompleted") {
             // First time everything works: start at login from now on (a switch below turns it
             // off), and show the cheat sheet once.
@@ -67,6 +103,10 @@ final class SetupWindowController {
             model.launchAtLogin = LoginItem.isEnabled
             controller.showHowToOnce()
         }
+    }
+
+    private func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<SetupModel, Value>, _ value: Value) {
+        if model[keyPath: keyPath] != value { model[keyPath: keyPath] = value }
     }
 }
 
