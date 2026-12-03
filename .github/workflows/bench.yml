@@ -1,0 +1,115 @@
+name: Speech benchmark
+
+# Accuracy and latency of MurmurCore's transcription on recorded speech (Bench/README.md).
+# Pull requests that touch the transcription code measure base.en; run it by hand for larger models.
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Speech models from the app's catalog, separated by spaces"
+        type: string
+        default: "small.en large-v3-turbo-q5_0"
+      set:
+        description: "Configurations from Bench/matrix.json: auto picks all of them for base.en and small.en, the main four for larger models"
+        type: choice
+        options: [auto, quick, full]
+        default: auto
+  pull_request:
+    paths:
+      - "Sources/MurmurCore/**"
+      - "Bench/**"
+      - "scripts/bench-*"
+      - "scripts/build-whisper.sh"
+      - ".github/workflows/bench.yml"
+
+# The benchmark only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces a run still going; runs started by hand finish.
+concurrency:
+  group: bench-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bench:
+    name: Speech benchmark · Linux CPU
+    runs-on: ubuntu-latest
+    container: swift:6.1-noble
+    # base.en takes about ten minutes; small.en and large-v3-turbo on a CPU take much longer.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 300 || 60 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODELS: ${{ inputs.models || 'base.en' }}
+      SET: ${{ inputs.set || 'auto' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the inputs
+        id: inputs
+        run: |
+          ids='^[A-Za-z0-9._ -]+$'
+          if ! [[ "$MODELS" =~ $ids ]]; then
+            echo "::error::Models must be ids such as base.en, separated by spaces."
+            exit 1
+          fi
+          echo "Models: $MODELS; configurations: $SET"
+          echo "models-key=$(tr -s ' ' '_' <<<"$MODELS")" >> "$GITHUB_OUTPUT"
+      - name: Install build tools and Python
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            cmake ninja-build python3 python3-venv curl ca-certificates >/dev/null
+      - name: Cache whisper.cpp
+        uses: actions/cache@v6
+        with:
+          path: build/bench/whisper
+          key: bench-whisper-linux-${{ hashFiles('scripts/build-whisper.sh', 'scripts/bench-build-whisper.sh') }}
+      - name: Build whisper.cpp for the CPU, at the version the app ships
+        run: bash scripts/bench-build-whisper.sh
+      - name: Build the benchmark
+        run: swift build -c release --product MurmurBench
+      - name: Cache the speech models
+        uses: actions/cache@v6
+        with:
+          path: build/bench/models
+          key: bench-models-${{ steps.inputs.outputs.models-key }}-${{ hashFiles('Sources/MurmurCore/WhisperModels.swift') }}
+      - name: Download the speech models and check their SHA-256
+        # The same pinned Hugging Face revision and hashes as the app's catalog.
+        run: |
+          read -ra models <<<"$MODELS"
+          bash scripts/bench-models.sh build/bench/models "${models[@]}"
+      - name: Cache the corpus
+        id: corpus
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/bench/corpus/manifest.json
+            build/bench/corpus/audio
+          key: bench-corpus-${{ hashFiles('Bench/corpus.json', 'scripts/bench-fetch.py', 'scripts/bench-requirements.txt') }}
+      - name: Download and convert the corpus
+        if: steps.corpus.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv build/bench/venv
+          build/bench/venv/bin/pip install --quiet --disable-pip-version-check -r scripts/bench-requirements.txt
+          build/bench/venv/bin/python scripts/bench-fetch.py --out build/bench/corpus
+      - name: Run the benchmark
+        run: swift run -c release MurmurBench run --model "$MODELS" --set "$SET" --out build/bench/results
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f build/bench/results/results.md ]; then
+            cat build/bench/results/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The speech benchmark wrote no results; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: |
+            build/bench/results
+            build/bench/corpus/manifest.json
+          if-no-files-found: warn

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "speech": {
+    "name": "LibriSpeech dev-clean sample (hf-internal-testing/librispeech_asr_dummy), CC BY 4.0",
+    "dataset": "hf-internal-testing/librispeech_asr_dummy",
+    "config": "clean",
+    "split": "validation",
+    "revision": null,
+    "files": {}
+  },
+  "formatted": {
+    "name": "LibriSpeech-PC, references with case and punctuation (openslr.org/145), CC BY 4.0",
+    "urls": [
+      "https://www.openslr.org/resources/145/manifests.tar.gz",
+      "https://us.openslr.org/resources/145/manifests.tar.gz",
+      "https://openslr.elda.org/resources/145/manifests.tar.gz"
+    ],
+    "sha256": null,
+    "split": "dev-clean"
+  },
+  "selection": {
+    "long": { "count": 3, "minSeconds": 60, "maxSeconds": 120, "gapSeconds": 0.4 },
+    "short": { "count": 16, "minSeconds": 1, "maxSeconds": 20 },
+    "quiet": { "count": 4, "gainDb": -30 }
+  },
+  "noise": [
+    { "id": "silence", "type": "silence", "seconds": 10 },
+    { "id": "room-tone", "type": "white", "seconds": 10, "levelDb": -50 },
+    { "id": "white-noise", "type": "white", "seconds": 10, "levelDb": -35 },
+    { "id": "pink-noise", "type": "pink", "seconds": 10, "levelDb": -40 },
+    { "id": "fan-hum", "type": "hum", "seconds": 10, "levelDb": -40, "frequency": 120 }
+  ],
+  "seed": 20261203,
+  "vocabulary": [
+    "Quilter", "Leighton", "Ithaca", "Linnell", "Birket Foster", "Carker", "Collier", "Ruskin", "Tupper",
+    "Shaggy", "Polychrome", "Ruggedo", "Kaliko", "Betsy", "Nomes", "Brion", "Brandd", "Irolg"
+  ]
+}

@@ -1,0 +1,6 @@
+# For scripts/bench-fetch.py, which builds the speech benchmark's corpus (Bench/README.md):
+#   python3 -m venv build/bench/venv && build/bench/venv/bin/pip install -r scripts/bench-requirements.txt
+# Pinned, so that the same parquet files decode to the same WAV files on every run.
+numpy==2.2.6
+pyarrow==21.0.0
+soundfile==0.13.1
