@@ -137,7 +137,6 @@ public struct BenchRunner: Sendable {
         case .raw: return Audio.wav(samples: samples)
         case .trim: return Audio.wav(samples: Audio.trimmingSilence(samples))
         case .boost: return Audio.wav(samples: Audio.boosted(samples))
-        case .trimAndBoost: return Audio.wav(samples: Audio.boosted(Audio.trimmingSilence(samples)))
         }
     }
 

@@ -33,12 +33,10 @@ public enum Audio {
         return data
     }
 
-    /// A recording as it is sent for transcription: silence at either end trimmed, encoded as WAV.
-    ///
-    /// Not boosted: the speech benchmark (Bench/) found that raising quiet audio made Whisper write
-    /// words for silence and noise, and didn't lower the word error rate, quiet speech included.
+    /// A recording as it is sent for transcription: silence at either end trimmed, quiet speech
+    /// boosted, encoded as WAV.
     public static func preparedWAV(_ samples: [Float]) -> Data {
-        wav(samples: trimmingSilence(samples))
+        wav(samples: boosted(trimmingSilence(samples)))
     }
 
     public static func duration(of samples: [Float], sampleRate: Int = Audio.sampleRate) -> TimeInterval {
@@ -129,10 +127,9 @@ public enum Audio {
         return loudest
     }
 
-    /// Brings quiet speech (a webcam or display mic across the room) up: the loudest 50 ms window is
-    /// raised to about -20 dBFS, at most 20× (+26 dB), without clipping. Speech that is already loud
-    /// enough is returned unchanged. Recordings aren't boosted any more (see `preparedWAV`); the
-    /// speech benchmark keeps comparing against it.
+    /// Brings quiet speech (a webcam or display mic across the room) up to a level Whisper hears
+    /// well: the loudest 50 ms window is raised to about -20 dBFS, at most 20× (+26 dB), without
+    /// clipping. Speech that is already loud enough is returned unchanged.
     public static func boosted(_ samples: [Float], sampleRate: Int = Audio.sampleRate) -> [Float] {
         let loudest = loudest(samples, sampleRate: sampleRate)
         var peak: Float = 0

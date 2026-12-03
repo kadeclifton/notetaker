@@ -322,10 +322,14 @@ public enum TranscriptFilter {
         "please subscribe", "subtitles by the amara.org community", ".", "...",
     ]
 
-    /// Removes whisper.cpp's non-speech markers like [BLANK_AUDIO] or [Music], collapses whitespace,
-    /// and drops the whole thing if it is a known silence hallucination.
+    /// Removes whisper.cpp's non-speech markers like [BLANK_AUDIO] or [Music], and the sound captions
+    /// it writes for noise, like "(water rushing)" or "(clippers buzzing)" (all lowercase words in
+    /// parentheses, which speech doesn't produce), collapses whitespace, and drops the whole thing if
+    /// it is a known silence hallucination.
     public static func clean(_ text: String) -> String {
         var result = text.replacingOccurrences(of: #"\[[^\]]*\]"#, with: " ", options: .regularExpression)
+        result = result.replacingOccurrences(of: #"\(\s*[a-z][a-z' -]*\)"#, with: " ", options: .regularExpression)
+        result = result.replacingOccurrences(of: "♪", with: " ")
         result = result.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if hallucinations.contains(result.lowercased()) { return "" }

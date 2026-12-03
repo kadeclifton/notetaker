@@ -11,9 +11,8 @@ are on the [releases page](../../releases).
 - **Cleaner text.** No more stray spaces inside words or before full stops ("Kub ernetes", "the
   store ."). "Thank you." and similar words that the model invents from silence or a fan are
   dropped, and so are repeated loops. A real "thank you" stays. Long dictations break at your real
-  pauses rather than mid-sentence. Trimming silence works in noisy rooms too. Quiet recordings are
-  no longer turned up before transcribing: measured on real speech, that made the model invent
-  words from background noise and didn't make it any more accurate.
+  pauses rather than mid-sentence. Trimming silence works in noisy rooms too. Sound captions the
+  model writes for background noise, like "(water rushing)", are dropped.
 - **Cleanup keeps your words.** Clean up now knows your vocabulary and corrections. If it drops one
   of them or changes too many words, Murmur types what you said instead and tells you why.
 - **Meeting notes keep the thread.** Each piece of a meeting is transcribed knowing what that person

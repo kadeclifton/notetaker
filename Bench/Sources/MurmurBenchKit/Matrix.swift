@@ -18,7 +18,7 @@ public struct Configuration: Codable, Sendable, Equatable {
     /// What happens to the audio before it is sent. Only the whole-clip path can change it: the
     /// incremental path always prepares its pieces the app's way.
     public enum AudioPreparation: String, Codable, Sendable {
-        /// `Audio.preparedWAV`, as the app does: silence trimmed at both ends.
+        /// `Audio.preparedWAV`: silence trimmed at both ends and quiet speech boosted, as the app does.
         case prepared
         /// Sent as recorded.
         case raw
@@ -26,8 +26,6 @@ public struct Configuration: Codable, Sendable, Equatable {
         case trim
         /// `Audio.boosted` only.
         case boost
-        /// Trimmed, then boosted: what the app sent before 0.3.5.
-        case trimAndBoost
     }
 
     public var id: String
