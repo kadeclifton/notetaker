@@ -30,6 +30,9 @@ final class MeetingRecorder {
     /// clips at once (a hosted API, Apple's engine), your words and the call's have a queue each and
     /// are transcribed side by side; otherwise they share one (whisper.cpp does one clip at a time).
     private var queueTails: [Speaker: Task<Void, Never>] = [:]
+    /// What each speaker said last, carried into the prompt of their next piece (with the
+    /// vocabulary), so names and the thread of a sentence survive the cut between pieces.
+    private var contexts: [Speaker: PromptContext] = [:]
     private var pendingPieces = 0
     private(set) var warnings: [String] = []
     /// The loudest moment heard from each side so far, to warn when one stayed silent throughout.
@@ -238,7 +241,7 @@ final class MeetingRecorder {
         let lane: Speaker = transcriber.takesConcurrentRequests ? speaker : .me
         let previous = queueTails[lane]
         let language = setup.language
-        let prompt = setup.prompt
+        let vocabulary = setup.prompt
         let start = chunk.start
         // While transcription is behind, the waiting pieces go to disk. The task below holds only
         // this, not the chunk, so a piece on disk is not kept in memory too.
@@ -250,6 +253,8 @@ final class MeetingRecorder {
                 audio.discard()
                 return
             }
+            // Read after the previous piece finished, so it carries what that piece heard.
+            let prompt = self.context(for: speaker, vocabulary: vocabulary).prompt
             let result: Result<[TimedText], Error>
             do {
                 result = .success(try await Self.transcribe(audio, with: transcriber, language: language, prompt: prompt))
@@ -264,11 +269,18 @@ final class MeetingRecorder {
                 let heard = segments.filter { !MeetingNoise.isInvented($0.text, loudest: level) }
                     .map { TimedText(start: $0.start, end: $0.end, text: Corrections.apply(corrections, to: $0.text)) }
                 self.transcript.add(heard, chunkStart: start, speaker: speaker)
+                var context = self.context(for: speaker, vocabulary: vocabulary)
+                context.add(heard)
+                self.contexts[speaker] = context
             case let .failure(error):
                 self.warnings.append("Could not transcribe \(speaker.rawValue) at \(MeetingTranscript.clock(start)): \(error)")
             }
             self.save(summary: nil)
         }
+    }
+
+    private func context(for speaker: Speaker, vocabulary: String?) -> PromptContext {
+        contexts[speaker] ?? PromptContext(vocabulary: vocabulary, corrections: setup.corrections)
     }
 
     /// Writes a piece to disk to wait there; keeps it in memory if that fails.

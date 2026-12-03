@@ -13,9 +13,10 @@ final class EarlyTranscription {
     /// Everything recorded so far; the recorder's own buffer is drained into this every second.
     private var recorded: [Float] = []
 
-    init(transcriber: Transcriber, language: String?, prompt: String?, pieceSeconds: TimeInterval) {
+    init(transcriber: Transcriber, language: String?, prompt: String?, pieceSeconds: TimeInterval,
+         corrections: [Correction] = []) {
         transcription = IncrementalTranscription(transcriber: transcriber, language: language, prompt: prompt,
-                                                 chunkSeconds: pieceSeconds)
+                                                 chunkSeconds: pieceSeconds, corrections: corrections)
     }
 
     /// Adds what the microphone recorded since the last call.

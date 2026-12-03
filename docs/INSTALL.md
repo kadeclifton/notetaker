@@ -27,9 +27,9 @@ recognizer (whisper.cpp) comes inside Murmur, so there's no Homebrew or Terminal
 
 The setup window walks you through the rest, with a button for each step:
 
-- **Download a speech model.** "Balanced" is right for most Macs. On an 8 GB MacBook Air, "Fastest"
-  feels snappier. "Most accurate" is best with names, jargon and other languages, and slower on an
-  Air.
+- **Download a speech model.** "Balanced" is right for most Macs, 8 GB ones included. "Fastest"
+  is a little quicker for short messages and makes more mistakes. "Most accurate" is best with
+  names, jargon and other languages, and slower on an Air.
 - **Allow the microphone.**
 - **Allow Accessibility**, so Murmur can paste into other apps.
 - **Allow Input Monitoring**, so Murmur can see the fn key. Then click **Restart Murmur**.

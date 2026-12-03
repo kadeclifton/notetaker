@@ -6,19 +6,23 @@ import Foundation
 public actor IncrementalTranscription {
     private let transcriber: Transcriber
     private let language: String?
-    private let prompt: String?
     private var chunker: AudioChunker
     private var pieces: [String] = []
+    /// The vocabulary and the end of the text so far, sent as the prompt for the next piece.
+    private var context: PromptContext
     private var queue: Task<Void, Never>?
     private var failure: Error?
     private var cancelled = false
     /// Whether any piece was sent early; if not, `finish` leaves the whole clip to the caller.
     private var started = false
 
-    public init(transcriber: Transcriber, language: String?, prompt: String?, chunkSeconds: TimeInterval = 20) {
+    /// - Parameter corrections: applied to the words carried over to the next piece's prompt, so a
+    ///   corrected spelling is the one Whisper sees.
+    public init(transcriber: Transcriber, language: String?, prompt: String?, chunkSeconds: TimeInterval = 20,
+                corrections: [Correction] = []) {
         self.transcriber = transcriber
         self.language = language
-        self.prompt = prompt
+        context = PromptContext(vocabulary: prompt, corrections: corrections)
         chunker = AudioChunker(target: chunkSeconds)
     }
 
@@ -44,7 +48,7 @@ public actor IncrementalTranscription {
         }
         try Task.checkCancellation()
         if let failure { throw failure }
-        return TranscriptFilter.clean(pieces.joined(separator: " "))
+        return TranscriptFilter.collapsingRepeats(TranscriptFilter.clean(pieces.joined(separator: " ")))
     }
 
     /// What has been transcribed so far, for showing the words in the pill while you talk.
@@ -67,13 +71,15 @@ public actor IncrementalTranscription {
 
     private func transcribe(_ samples: [Float]) async {
         guard !cancelled, failure == nil, !Audio.isSilent(samples) else { return }
-        let context = pieces.joined(separator: " ").split(separator: " ").suffix(30).joined(separator: " ")
-        let prompt = [self.prompt, context.isEmpty ? nil : context].compactMap { $0 }.joined(separator: " ")
+        let context = self.context
         do {
             let text = try await transcriber.transcribe(wav: Audio.preparedWAV(samples), language: language,
-                                                        prompt: prompt.isEmpty ? nil : prompt)
-            let clean = TranscriptFilter.clean(text)
-            if !clean.isEmpty { pieces.append(clean) }
+                                                        prompt: context.prompt)
+            let clean = TranscriptFilter.clean(text, levels: AudioLevels(samples), prompts: context.promptParts)
+            if !clean.isEmpty {
+                pieces.append(clean)
+                self.context.add(clean)
+            }
         } catch {
             if !cancelled { failure = error }
         }

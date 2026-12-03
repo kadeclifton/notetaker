@@ -1051,7 +1051,7 @@ final class DictationController {
         // Apple's engine is quick enough to take short pieces, so the words show in the pill as you talk.
         let pieceSeconds: TimeInterval = config.transcription.engine == .apple ? 5 : 20
         early = EarlyTranscription(transcriber: pipeline.transcriber, language: pipeline.language, prompt: pipeline.prompt,
-                                   pieceSeconds: pieceSeconds)
+                                   pieceSeconds: pieceSeconds, corrections: pipeline.corrections)
     }
 
     private func cancelEarly() {

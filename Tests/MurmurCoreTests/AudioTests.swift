@@ -65,6 +65,44 @@ final class AudioTests: XCTestCase {
         XCTAssertEqual(Audio.trimmingSilence(speech), speech)
     }
 
+    func testNoiseFloorIsTheBackground() {
+        let room = noise(seconds: 1, rms: 0.004)
+        let speech = tone(seconds: 2) // louder than the room throughout
+        XCTAssertEqual(Audio.noiseFloor(room + speech + room), 0.004, accuracy: 0.0005)
+        XCTAssertEqual(Audio.noiseFloor([]), 0)
+        XCTAssertEqual(Audio.noiseFloor([0.5, -0.5]), 0.5, accuracy: 0.001, "a few samples: their level")
+    }
+
+    func testTrimsARoomFullOfFanNoise() {
+        let rate = Audio.sampleRate
+        // A fan at about -46 dBFS, which the old fixed -56 dBFS line counted as sound.
+        let fan = noise(seconds: 2, rms: 0.005)
+        let speech = tone(seconds: 1)
+        let trimmed = Audio.trimmingSilence(fan + speech + noise(seconds: 2, rms: 0.005, seed: 7))
+        XCTAssertEqual(Double(trimmed.count) / Double(rate), 1.6, accuracy: 0.05)
+        XCTAssertEqual(Audio.trimmingSilence(fan + speech, threshold: 0.0015).count, 3 * rate,
+                       "a threshold given by the caller is used as it is")
+    }
+
+    func testQuietSpeechIsNeverTrimmedAway() {
+        // A webcam across the room: speech around -46 dBFS over a quieter room.
+        let room = noise(seconds: 1, rms: 0.0004)
+        let speech = tone(seconds: 1, level: 0.007)
+        let trimmed = Audio.trimmingSilence(room + speech + room)
+        XCTAssertEqual(Double(trimmed.count) / Double(Audio.sampleRate), 1.6, accuracy: 0.05)
+        // Speech the whole way through stays whole, however quiet its quietest part.
+        let varying = tone(seconds: 1, level: 0.02) + tone(seconds: 1, level: 0.3) + tone(seconds: 1, level: 0.02)
+        XCTAssertEqual(Audio.trimmingSilence(varying), varying)
+    }
+
+    func testLevelsTellNoiseFromSpeech() {
+        XCTAssertTrue(AudioLevels(noise(seconds: 2, rms: 0.005)).heardNothing, "a fan alone")
+        XCTAssertFalse(AudioLevels(noise(seconds: 1, rms: 0.0004) + tone(seconds: 1, level: 0.004)).heardNothing,
+                       "quiet speech stands out from a quiet room")
+        XCTAssertFalse(AudioLevels(noise(seconds: 1, rms: 0.005) + tone(seconds: 1)).heardNothing, "speech over a fan")
+        XCTAssertFalse(AudioLevels(noise(seconds: 2, rms: 0.05)).heardNothing, "a loud clip is never nothing")
+    }
+
     func testPreparedWAVIsTrimmed() {
         let rate = Audio.sampleRate
         let silence = [Float](repeating: 0, count: rate * 2)

@@ -181,6 +181,53 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(result.text, "")
     }
 
+    func testThanksMadeUpFromNoiseInsertsNothing() async throws {
+        // Held the key in a room with a fan, said nothing: louder than silence, so it was transcribed.
+        let fan = noise(seconds: 1.5, rms: 0.005)
+        XCTAssertFalse(Audio.isSilent(fan))
+        let pipeline = DictationPipeline(transcriber: FakeTranscriber(text: " Thank you."), cleaner: nil, language: nil, prompt: nil)
+        let result = try await pipeline.run(samples: fan, context: TargetContext())
+        XCTAssertEqual(result.text, "")
+        // Said out loud, it goes in.
+        let said = try await pipeline.run(samples: noise(seconds: 0.5, rms: 0.005) + speech, context: TargetContext())
+        XCTAssertEqual(said.text, "Thank you.")
+    }
+
+    func testLoopsAndPromptEchoesAreCleanedUp() async throws {
+        let looping = DictationPipeline(transcriber: FakeTranscriber(text: " Let's go. Let's go. Let's go. Let's go."),
+                                        cleaner: nil, language: nil, prompt: nil)
+        let looped = try await looping.run(samples: speech, context: TargetContext())
+        XCTAssertEqual(looped.text, "Let's go.")
+        let echoing = DictationPipeline(transcriber: FakeTranscriber(text: " Kubernetes, Anthropic, Murmur."),
+                                        cleaner: nil, language: nil, prompt: "Kubernetes, Anthropic, Murmur.")
+        let echoed = try await echoing.run(samples: speech, context: TargetContext())
+        XCTAssertEqual(echoed.text, "")
+    }
+
+    func testCleanupThatDropsAVocabularyTermIsIgnored() async throws {
+        var pipeline = DictationPipeline(
+            transcriber: FakeTranscriber(text: "so um we moved everything to Kubernetes last week"),
+            cleaner: FakeCleaner { _ in "So we moved everything to communities last week." },
+            language: nil, prompt: "Kubernetes.")
+        pipeline.vocabulary = ["Kubernetes"]
+        let result = try await pipeline.run(samples: speech, context: TargetContext())
+        XCTAssertEqual(result.text, "so um we moved everything to Kubernetes last week")
+        XCTAssertEqual(result.cleanupProblem, "Cleanup ignored: it dropped \u{201C}Kubernetes\u{201D}")
+    }
+
+    func testCleanupThatUndoesACorrectionIsFixedAndAccepted() async throws {
+        var pipeline = DictationPipeline(
+            transcriber: FakeTranscriber(text: "um open cloud code and run the tests"),
+            cleaner: FakeCleaner { _ in "Open cloud code and run the tests." },
+            language: nil, prompt: nil)
+        pipeline.corrections = [Correction(heard: "cloud code", write: "Claude Code")]
+        pipeline.vocabulary = ["Claude Code"]
+        let result = try await pipeline.run(samples: speech, context: TargetContext())
+        XCTAssertEqual(result.transcript, "um open Claude Code and run the tests")
+        XCTAssertEqual(result.text, "Open Claude Code and run the tests.")
+        XCTAssertNil(result.cleanupProblem)
+    }
+
     func testCancellingDuringCleanupThrows() async {
         let pipeline = DictationPipeline(
             transcriber: FakeTranscriber(text: "hello there how are you"),
