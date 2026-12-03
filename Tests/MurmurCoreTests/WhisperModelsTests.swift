@@ -23,7 +23,8 @@ final class WhisperModelsTests: XCTestCase {
     }
 
     func testRecommendedByMemory() {
-        XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 8 * gib), .base)
+        XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 4 * gib), .base)
+        XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 8 * gib), .small, "an 8 GB MacBook Air gets the balanced model")
         XCTAssertEqual(WhisperModelOption.recommended(memoryBytes: 16 * gib), .small)
     }
 

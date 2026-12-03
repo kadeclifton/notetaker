@@ -36,8 +36,10 @@ final class SnapshotDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // A window that never finishes appearing must not hang CI.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
+        // A window that never finishes appearing must not hang CI. The idle check adds its own time,
+        // and a little to settle before it measures.
+        let limit = 240 + (Snapshots.idleProbeSeconds().map { $0 + 15 } ?? 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
             print("Screenshots timed out.")
             exit(3)
         }
@@ -70,10 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls { controller?.open(url) }
     }
 
-    /// Quitting mid-meeting saves the transcript first (without waiting for a summary).
+    /// Quitting mid-meeting saves the transcript first (without waiting for a summary, and for the
+    /// last pieces' transcription at most 20 seconds).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let controller, controller.meeting != nil else { return .terminateNow }
-        controller.stopMeeting(summarize: false) {
+        controller.stopMeeting(summarize: false, waitAtMost: 20) {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

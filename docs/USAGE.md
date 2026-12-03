@@ -210,7 +210,7 @@ long the last one took on your Mac:
 
 | Model | Size | Best for |
 | --- | --- | --- |
-| Fastest (`base.en`) | 142 MB | 8 GB MacBook Airs, short messages |
+| Fastest (`base.en`) | 142 MB | short messages, when speed matters more than accuracy |
 | Balanced (`small.en`) | 466 MB | most Macs; the default |
 | Most accurate (`large-v3-turbo-q5_0`) | 547 MB | names, jargon, accents, other languages; Pro and Max chips |
 

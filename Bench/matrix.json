@@ -1,0 +1,28 @@
+{
+  "configurations": [
+    { "id": "whole", "title": "Whole clip", "mode": "whole" },
+    { "id": "whole-vocabulary", "title": "Whole clip, vocabulary prompt", "mode": "whole", "prompt": "vocabulary" },
+    { "id": "pieces-20", "title": "Pieces of 20 s (the app today)", "mode": "incremental", "pieceSeconds": 20 },
+    { "id": "pieces-20-vocabulary", "title": "Pieces of 20 s, vocabulary prompt", "mode": "incremental", "pieceSeconds": 20, "prompt": "vocabulary" },
+    { "id": "pieces-10", "title": "Pieces of 10 s", "mode": "incremental", "pieceSeconds": 10 },
+    { "id": "pieces-5", "title": "Pieces of 5 s", "mode": "incremental", "pieceSeconds": 5 },
+    { "id": "whole-raw", "title": "Whole clip, no trim or boost", "mode": "whole", "audio": "raw" },
+    { "id": "whole-trim", "title": "Whole clip, trim only", "mode": "whole", "audio": "trim" },
+    { "id": "whole-boost", "title": "Whole clip, boost only", "mode": "whole", "audio": "boost" }
+  ],
+  "sets": {
+    "full": ["whole", "whole-vocabulary", "pieces-20", "pieces-20-vocabulary", "pieces-10", "pieces-5", "whole-raw", "whole-trim", "whole-boost"],
+    "quick": ["whole", "whole-vocabulary", "pieces-20", "pieces-20-vocabulary"]
+  },
+  "defaultSets": {
+    "base.en": "full",
+    "small.en": "full",
+    "*": "quick"
+  },
+  "tolerances": {
+    "werPoints": 0.5,
+    "namesPoints": 5,
+    "noiseWords": 3,
+    "timePercent": 25
+  }
+}

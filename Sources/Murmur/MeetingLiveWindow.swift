@@ -4,7 +4,8 @@ import SwiftUI
 import MurmurCore
 import MurmurWidgetViews
 
-/// The meeting transcript as it is written, refreshed every couple of seconds while it is open.
+/// The meeting transcript as it is written, refreshed every couple of seconds while it is open and
+/// a meeting is recording or finishing.
 @MainActor
 final class MeetingLiveWindowController {
     let model = MeetingLiveModel()
@@ -23,22 +24,49 @@ final class MeetingLiveWindowController {
         model.refresh()
         makeWindow()
         model.isShown = true
-        timer?.invalidate()
-        // Only while the window is open: the transcript grows about every 30 s, the clock ticks by
-        // itself. A minimized window counts as open, so it is current when it comes back.
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let window = self.window, window.isVisible || window.isMiniaturized {
-                    self.model.refresh()
-                } else {
-                    self.timer?.invalidate()
-                    self.timer = nil
-                }
-            }
-        }
         NSApp.bringToFront()
         window?.makeKeyAndOrderFront(nil)
+        startPolling()
+    }
+
+    /// A meeting started or ended: show it now if the window is open, and follow it while it runs.
+    func refreshIfOpen() {
+        guard let window, window.isVisible || window.isMiniaturized else { return }
+        model.refresh()
+        startPolling()
+    }
+
+    /// Only while the window is open and a meeting records or finishes: the transcript grows about
+    /// every 30 s, the clock ticks by itself. A minimized window counts as open, so it is current
+    /// when it comes back. After the meeting, one last refresh picks up the summary, then it stops.
+    private func startPolling() {
+        guard timer == nil, model.meetingInProgress else { return }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func poll() {
+        if let window, window.isVisible || window.isMiniaturized {
+            model.refresh()
+            if model.meetingInProgress { return }
+        }
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Whether anyone can see the window: open, not minimized, and not covered or on another Space.
+    /// Its looping animations (the recording light, the typing dots) run only then.
+    private func updateShown(closing: Bool) {
+        guard let window, !closing else {
+            if model.isShown { model.isShown = false }
+            return
+        }
+        let shown = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        if model.isShown != shown { model.isShown = shown }
     }
 
     /// Sample turns without a meeting, for the screenshot tests.
@@ -63,12 +91,14 @@ final class MeetingLiveWindowController {
             if window.frame.origin == .zero { window.center() }
             window.level = model.pinned ? .floating : .normal
             self.window = window
-            // The recording light and the typing dots stop while nobody can see them.
+            // The recording light and the typing dots stop while nobody can see them: closed,
+            // minimized, or hidden behind other windows or on another Space.
             let center = NotificationCenter.default
-            for (name, shown) in [(NSWindow.willCloseNotification, false), (NSWindow.didMiniaturizeNotification, false),
-                                  (NSWindow.didDeminiaturizeNotification, true)] {
+            for name in [NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
+                         NSWindow.didDeminiaturizeNotification, NSWindow.didChangeOcclusionStateNotification] {
+                let closing = name == NSWindow.willCloseNotification
                 center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model.isShown = shown }
+                    MainActor.assumeIsolated { self?.updateShown(closing: closing) }
                 }
             }
         }
@@ -99,27 +129,44 @@ final class MeetingLiveModel: ObservableObject {
     }
     var onPin: ((Bool) -> Void)?
     private var summaryRead = false
+    /// How many transcript segments `turns` was made from.
+    private var segmentsShown = -1
     private(set) var fileURL: URL?
 
+    /// A meeting is recording, or still finishing (transcribing the last pieces, writing the summary).
+    var meetingInProgress: Bool { controller.map { $0.meeting != nil || $0.meetingStatus != nil } ?? false }
+
+    /// Reads the meeting's state. Each value is set only when it changed, so an unchanged state
+    /// redraws nothing.
     func refresh() {
         guard let controller else { return }
-        status = controller.meetingStatus
+        let newStatus = controller.meetingStatus
+        if status != newStatus { status = newStatus }
         if let meeting = controller.meeting {
             if meeting.fileURL != fileURL {
-                summary = nil
+                if summary != nil { summary = nil }
                 summaryRead = false
+                segmentsShown = -1
             }
-            recording = true
-            let latest = meeting.liveTranscript.turns()
-            if latest != turns { turns = latest }
+            if !recording { recording = true }
+            // Grouping into turns reads the whole transcript: only when a piece has added to it.
+            let transcript = meeting.liveTranscript
+            if transcript.segments.count != segmentsShown {
+                segmentsShown = transcript.segments.count
+                let latest = transcript.turns()
+                if latest != turns { turns = latest }
+            }
             if started != meeting.startedAt { started = meeting.startedAt }
-            pending = meeting.piecesPending
-            warning = meeting.warnings.last
+            if pending != meeting.piecesPending { pending = meeting.piecesPending }
+            let latestWarning = meeting.warnings.last
+            if warning != latestWarning { warning = latestWarning }
             fileURL = meeting.fileURL
         } else {
-            recording = false
-            started = nil
-            warning = nil
+            if recording { recording = false }
+            if started != nil { started = nil }
+            if warning != nil { warning = nil }
+            // Nothing is being transcribed any more, whatever the last look saw.
+            if pending != 0 { pending = 0 }
             // Once the meeting has finished writing (no status left), read its summary once.
             if !summaryRead, status == nil, let fileURL, let text = try? String(contentsOf: fileURL, encoding: .utf8) {
                 summaryRead = true
@@ -207,6 +254,8 @@ private struct MeetingLiveView: View {
 /// Under the title bar: the recording light and clock, then the actions.
 private struct MeetingHeader: View {
     @ObservedObject var model: MeetingLiveModel
+    /// The clock ticks only while the window can be seen; otherwise it shows the time it was hidden.
+    @Environment(\.animationsRunning) private var running
 
     var body: some View {
         HStack(spacing: Theme.Space.m) {
@@ -243,9 +292,15 @@ private struct MeetingHeader: View {
                 RecordingLight()
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Recording").themeFont(.captionStrong).foregroundStyle(Theme.recordingText)
-                    Text(started, style: .timer)
-                        .themeFont(.display)
-                        .monospacedDigit()
+                    Group {
+                        if running {
+                            Text(started, style: .timer)
+                        } else {
+                            Text(MeetingTranscript.clock(Date().timeIntervalSince(started)))
+                        }
+                    }
+                    .themeFont(.display)
+                    .monospacedDigit()
                 }
                 if model.pending > 0 {
                     Text("Transcribing…").captionStyle()

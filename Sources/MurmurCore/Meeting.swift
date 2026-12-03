@@ -19,7 +19,8 @@ public struct AudioChunk: Sendable, Equatable {
 }
 
 /// Cuts a continuous 16 kHz stream into pieces of about `target` seconds for transcription.
-/// Each cut lands in the quietest moment of the last third, so words are not split in half.
+/// Each cut lands in the longest pause of the last third, so words are not split in half and a
+/// piece tends to end where a sentence does.
 public struct AudioChunker: Sendable {
     public let target: TimeInterval
     private var buffer: [Float] = []
@@ -37,7 +38,7 @@ public struct AudioChunker: Sendable {
         let targetCount = Int(target * Double(Audio.sampleRate))
         var chunks: [AudioChunk] = []
         while buffer.count >= targetCount {
-            let cut = Self.quietestCut(in: buffer, from: targetCount * 2 / 3, to: targetCount)
+            let cut = Self.cutPoint(in: buffer, from: targetCount * 2 / 3, to: targetCount)
             chunks.append(take(cut))
         }
         return chunks
@@ -53,6 +54,50 @@ public struct AudioChunker: Sendable {
         buffer.removeFirst(count)
         emitted += count
         return chunk
+    }
+
+    /// A pause is at least this many 20 ms frames: 100 ms.
+    static let minimumPauseFrames = 5
+    /// A frame this quiet (about -56 dBFS) counts as a pause even in a silent room.
+    static let pauseFloor: Float = 0.0015
+    /// A frame louder than this (about -36 dBFS) is never a pause, however noisy the room.
+    static let pauseCeiling: Float = 0.0158
+
+    /// Index in `from..<to` to cut at: the middle of the longest pause there, so the cut falls
+    /// where the speaker stopped rather than at a breath in the middle of a sentence. A pause is a
+    /// run of 20 ms frames within about 12 dB of the quietest frame of the piece, which is the
+    /// room's own noise. Ties go to the later pause. With no pause of 100 ms or more, the middle of
+    /// the quietest 200 ms.
+    static func cutPoint(in samples: [Float], from: Int, to: Int) -> Int {
+        let upper = min(to, samples.count)
+        let frame = Audio.sampleRate / 50
+        let frames = upper / frame
+        let first = (max(0, from) + frame - 1) / frame
+        guard frames - first >= minimumPauseFrames else { return quietestCut(in: samples, from: from, to: to) }
+        var levels = [Float](repeating: 0, count: frames)
+        for index in 0..<frames {
+            levels[index] = Audio.rms(samples[(index * frame)..<((index + 1) * frame)])
+        }
+        let floor = levels.min() ?? 0
+        let threshold = min(max(floor * 4, pauseFloor), pauseCeiling)
+        var bestStart = 0
+        var bestLength = 0
+        var runStart: Int?
+        for index in first..<frames {
+            guard levels[index] <= threshold else {
+                runStart = nil
+                continue
+            }
+            let start = runStart ?? index
+            runStart = start
+            let length = index - start + 1
+            if length >= bestLength {
+                bestStart = start
+                bestLength = length
+            }
+        }
+        guard bestLength >= minimumPauseFrames else { return quietestCut(in: samples, from: from, to: to) }
+        return bestStart * frame + bestLength * frame / 2
     }
 
     /// Index in `from..<to` at the middle of the quietest 200 ms window.
@@ -91,7 +136,11 @@ public enum MeetingNoise {
 
     /// True when `text` is only filler and the piece it came from was quiet.
     public static func isInvented(_ text: String, loudest: Float) -> Bool {
-        guard loudest < quiet else { return false }
+        loudest < quiet && isOnlyFiller(text)
+    }
+
+    /// True when every sentence of `text` is one of the polite fillers Whisper makes up.
+    static func isOnlyFiller(_ text: String) -> Bool {
         let sentences = text.lowercased()
             .split(whereSeparator: { ".!?,…".contains($0) })
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -158,11 +207,29 @@ public struct MeetingTranscript: Sendable, Equatable {
 
     /// Without headphones the mic also hears the call. A "Me" segment that mostly repeats
     /// what "Others" said around the same time is that echo, so it is left out.
+    ///
+    /// The segments are in time order, so the "Others" segments near each "Me" segment are found
+    /// with a window that only moves forward, rather than by checking every pair: a long meeting
+    /// has thousands of segments.
     public func withoutEcho(window: TimeInterval = 20) -> [MeetingSegment] {
         let others = segments.filter { $0.speaker == .others }
+        var lower = 0
+        var upper = 0
         return segments.filter { segment in
             guard segment.speaker == .me else { return true }
-            let nearby = others.filter { abs($0.start - segment.start) <= window }.map(\.text).joined(separator: " ")
+            // Skip what is too long before this segment; it is too early for every later one too.
+            while lower < others.count, others[lower].start < segment.start,
+                  abs(others[lower].start - segment.start) > window {
+                lower += 1
+            }
+            upper = max(upper, lower)
+            // Take in everything up to the last segment close enough after this one.
+            while upper < others.count,
+                  others[upper].start <= segment.start || abs(others[upper].start - segment.start) <= window {
+                upper += 1
+            }
+            let nearby = others[lower..<upper].filter { abs($0.start - segment.start) <= window }
+                .map(\.text).joined(separator: " ")
             return !Self.isEcho(segment.text, of: nearby)
         }
     }
@@ -274,6 +341,10 @@ public struct MeetingSummarizer: Sendable {
     public var timeout: TimeInterval
     /// About 4,000 tokens per part: fits the default context of most local models.
     public var wordsPerPart: Int
+
+    /// The context window a local model needs for one part: about 4,000 tokens of transcript, the
+    /// instructions, and a reply of up to 2,048 tokens.
+    public static let contextTokens = 8192
 
     public init(chat: ChatModel, timeout: TimeInterval = 600, wordsPerPart: Int = 3000) {
         self.chat = chat

@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Darwin
 import SwiftUI
 import WidgetKit
 import MurmurCore
@@ -13,12 +14,27 @@ import MurmurWidgetViews
 ///
 /// `--appearance light` or `--appearance dark` draws every window in that appearance instead of the
 /// Mac's own, which is how scripts/update-screenshots.sh makes both sets of the docs' images.
+///
+/// `--idle-probe <seconds>` then hides every window, as closing them in Murmur does, and measures
+/// the CPU time and wake-ups Murmur uses for that long while nothing happens. Above 1% of a core or
+/// 2 wake-ups a second fails the run: something (an animation, a clock, a timer) kept going after
+/// its window was gone. The numbers go in report.md.
 @MainActor
 enum Snapshots {
     static func folder(in arguments: [String] = CommandLine.arguments) -> URL? {
         guard let index = arguments.firstIndex(of: "--snapshots"), index + 1 < arguments.count else { return nil }
         return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
     }
+
+    /// How long `--idle-probe` measures, in seconds; nil without it.
+    static func idleProbeSeconds(in arguments: [String] = CommandLine.arguments) -> Double? {
+        guard let index = arguments.firstIndex(of: "--idle-probe"), index + 1 < arguments.count,
+              let seconds = Double(arguments[index + 1]), seconds > 0 else { return nil }
+        return seconds
+    }
+
+    /// Windows made only to be photographed (not Murmur's own), closed before the idle check.
+    private static var madeWindows: [NSWindow] = []
 
     /// The appearance `--appearance` asks for, or nil to follow the Mac's.
     static func appearance(in arguments: [String] = CommandLine.arguments) -> NSAppearance? {
@@ -40,7 +56,7 @@ enum Snapshots {
             return 2
         }
         if await camera.calibrate() {
-            await shootEverything(camera)
+            await shootEverything(camera, idleProbe: idleProbeSeconds())
         }
         camera.writeReport()
         print(camera.failures.isEmpty ? "All \(camera.rows.count) screenshots show content."
@@ -51,7 +67,7 @@ enum Snapshots {
     /// Far enough to reach the right or bottom edge of any window; regions are clipped to the image.
     static let edge: CGFloat = 100_000
 
-    private static func shootEverything(_ camera: Camera) async {
+    private static func shootEverything(_ camera: Camera, idleProbe: Double?) async {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("MurmurSnapshots-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
         let controller = DictationController()
@@ -156,6 +172,33 @@ enum Snapshots {
         }
 
         await shootWidgets(camera)
+
+        // While every controller above is still alive, as in the running app.
+        if let idleProbe { await probeIdle(camera, seconds: idleProbe) }
+    }
+
+    /// Hides every window, then measures what the process uses while nothing happens.
+    private static func probeIdle(_ camera: Camera, seconds: Double) async {
+        // Windows made only for a screenshot go away; Murmur's own are hidden and kept, as they are
+        // after you close them in the app.
+        for window in madeWindows {
+            window.contentView = nil
+            window.close()
+        }
+        madeWindows.removeAll()
+        for window in NSApp.windows where window.isVisible { window.orderOut(nil) }
+        // Long enough for fades to finish and for the slowest timer that stops itself once its
+        // window is hidden (the setup window looks every 3 s) to notice.
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        let before = IdleUsage.now()
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        let after = IdleUsage.now()
+        guard let before, let after else {
+            camera.recordIdle(nil, over: seconds)
+            return
+        }
+        camera.recordIdle(IdleUsage(cpuSeconds: after.cpuSeconds - before.cpuSeconds,
+                                    wakeups: after.wakeups &- before.wakeups), over: seconds)
     }
 
     private static func shootPill(_ camera: Camera) async {
@@ -227,6 +270,7 @@ enum Snapshots {
         window.contentView = content
         window.center()
         window.orderFrontRegardless()
+        madeWindows.append(window)
         return window
     }
 
@@ -507,7 +551,58 @@ final class Camera {
         for row in rows {
             text += "| \(row.passed ? "✅" : "❌") | \(row.name) | \(row.size) | \(row.detail) | \(row.note) |\n"
         }
+        if let idleReport { text += "\n## Idle check\n\n" + idleReport + "\n" }
         try? Data(text.utf8).write(to: folder.appendingPathComponent("report.md"))
+    }
+
+    // MARK: Idle check
+
+    /// The most a hidden Murmur may use: 1% of one core, and 2 wake-ups a second.
+    static let idleCPUPercent = 1.0
+    static let idleWakeupsPerSecond = 2.0
+
+    private(set) var idleReport: String?
+
+    /// What the process used over `seconds` with every window hidden; nil when it could not be read.
+    /// Over budget fails the run.
+    func recordIdle(_ usage: IdleUsage?, over seconds: Double) {
+        guard let usage else {
+            idleReport = "❌ Could not read this process's resource usage (proc_pid_rusage failed)."
+            failures.append("idle-probe")
+            print("✗ idle-probe could not read the resource usage")
+            return
+        }
+        let cpu = usage.cpuSeconds / seconds * 100
+        let wakeups = Double(usage.wakeups) / seconds
+        let passed = cpu <= Self.idleCPUPercent && wakeups <= Self.idleWakeupsPerSecond
+        if !passed { failures.append("idle-probe") }
+        // One line for the CI log, e.g. "Idle: 0.12% CPU, 0.4 wakeups/s over 60 s (budget 1%, 2/s)".
+        let line = String(format: "Idle: %.2f%% CPU, %.1f wakeups/s over %.0f s (budget %.0f%%, %.0f/s)",
+                          cpu, wakeups, seconds, Self.idleCPUPercent, Self.idleWakeupsPerSecond)
+        let detail = String(format: "%.3f s of CPU time and %llu wake-ups in all, with every window hidden.",
+                            usage.cpuSeconds, usage.wakeups)
+        idleReport = (passed ? "✅ " : "❌ ") + line + "\n\n" + detail
+        print((passed ? "✓ " : "✗ ") + line)
+    }
+}
+
+/// What this process has used so far: CPU time (user and system) and wake-ups from idle.
+struct IdleUsage {
+    var cpuSeconds: Double
+    var wakeups: UInt64
+
+    static func now() -> IdleUsage? {
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        guard status == 0 else { return nil }
+        // The times are in Mach absolute-time ticks, which are not nanoseconds on Apple silicon.
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticks = Double(info.ri_user_time) + Double(info.ri_system_time)
+        let nanoseconds = ticks * Double(timebase.numer) / Double(max(timebase.denom, 1))
+        return IdleUsage(cpuSeconds: nanoseconds / 1e9, wakeups: info.ri_pkg_idle_wkups &+ info.ri_interrupt_wkups)
     }
 }
 #endif

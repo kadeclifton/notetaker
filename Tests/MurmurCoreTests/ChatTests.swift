@@ -98,6 +98,30 @@ final class OllamaChatTests: XCTestCase {
         XCTAssertEqual((body["options"] as? [String: Any])?["num_predict"] as? Int, 64)
         let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertEqual(messages.map { $0["content"] }, ["clean", "so um"], "no /no_think text added")
+        XCTAssertNil((body["options"] as? [String: Any])?["num_ctx"], "Ollama's own context size unless asked")
+    }
+
+    func testAsksForTheContextASummaryNeeds() async throws {
+        let client = FakeHTTPClient { _ in (200, #"{"message":{"content":"Notes."}}"#) }
+        let chat = OllamaChat(model: "qwen3:14b", client: client, thinkingModels: ThinkingModels(defaults: nil),
+                              contextTokens: 8192)
+        _ = try await chat.complete(system: "s", user: "u", maxTokens: 2048, timeout: 5)
+        let options = try XCTUnwrap(jsonBody(try XCTUnwrap(client.requests.first))["options"] as? [String: Any])
+        XCTAssertEqual(options["num_ctx"] as? Int, 8192)
+        XCTAssertEqual(options["num_predict"] as? Int, 2048)
+    }
+
+    func testSummariesOnOllamaGetALargerContextCleanupDoesNot() throws {
+        let local = LocalLLM(server: "Ollama", baseURL: URL(string: "http://127.0.0.1:11434/v1")!,
+                             models: ["llama3.2:3b", "qwen3:14b"])
+        let summary = try XCTUnwrap(try Config().makeChatModel(provider: .local, model: "", env: [:], local: local,
+                                                               purpose: .summary) as? OllamaChat)
+        XCTAssertEqual(summary.contextTokens, MeetingSummarizer.contextTokens)
+        // A part is about 4,000 tokens of transcript plus a 2,048-token reply.
+        XCTAssertGreaterThanOrEqual(MeetingSummarizer.contextTokens, 3000 * 4 / 3 + 2048 + 500)
+        let cleanup = try XCTUnwrap(try Config().makeChatModel(provider: .local, model: "", env: [:], local: local,
+                                                               purpose: .cleanup) as? OllamaChat)
+        XCTAssertNil(cleanup.contextTokens)
     }
 
     func testOlderOllamaWithoutTheFlag() async throws {

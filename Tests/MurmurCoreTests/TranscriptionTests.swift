@@ -123,6 +123,15 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertEqual(TranscriptFilter.clean("Hello [Music] world\n again"), "Hello world again")
         XCTAssertEqual(TranscriptFilter.clean("Thanks for watching!"), "")
         XCTAssertEqual(TranscriptFilter.clean("Thank you."), "Thank you.")
+        // The captions the speech benchmark's noise clips got: dropped, wherever they are.
+        XCTAssertEqual(TranscriptFilter.clean(" (water rushing)"), "")
+        XCTAssertEqual(TranscriptFilter.clean("(clippers buzzing)"), "")
+        XCTAssertEqual(TranscriptFilter.clean("So (laughs) that's the plan."), "So that's the plan.")
+        XCTAssertEqual(TranscriptFilter.clean("♪ ♪"), "")
+        // Parentheses with a capital or a digit are speech, kept as written.
+        XCTAssertEqual(TranscriptFilter.clean("The API (Application Programming Interface) is down."),
+                       "The API (Application Programming Interface) is down.")
+        XCTAssertEqual(TranscriptFilter.clean("Version (2) ships."), "Version (2) ships.")
     }
 
     func testDefaultSegmentsIsTheWholeClip() async throws {

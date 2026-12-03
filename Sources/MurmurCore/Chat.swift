@@ -260,14 +260,19 @@ public struct OllamaChat: ChatModel {
     public var skipIfNotLoaded: Bool
     /// Models seen reasoning although asked not to; this model joins it when it does.
     public var thinkingModels: ThinkingModels
+    /// The context window to ask Ollama for, in tokens; nil keeps Ollama's default. Meeting
+    /// summaries need more than the default holds, which Ollama would otherwise fill by silently
+    /// dropping the start of the transcript.
+    public var contextTokens: Int?
 
     public init(model: String, root: URL = LocalLLM.ollama.root, client: HTTPClient = URLSessionHTTPClient(),
-                skipIfNotLoaded: Bool = false, thinkingModels: ThinkingModels = .shared) {
+                skipIfNotLoaded: Bool = false, thinkingModels: ThinkingModels = .shared, contextTokens: Int? = nil) {
         self.model = model
         self.root = root
         self.client = client
         self.skipIfNotLoaded = skipIfNotLoaded
         self.thinkingModels = thinkingModels
+        self.contextTokens = contextTokens
     }
 
     public var name: String { "Ollama \(model)" }
@@ -354,8 +359,10 @@ public struct OllamaChat: ChatModel {
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            "options": ["temperature": temperature, "num_predict": maxTokens],
         ]
+        var options: [String: Any] = ["temperature": temperature, "num_predict": maxTokens]
+        if let contextTokens { options["num_ctx"] = contextTokens }
+        body["options"] = options
         if let think { body["think"] = think }
         var request = URLRequest(url: root.appendingPathComponent("api/chat"))
         request.httpMethod = "POST"

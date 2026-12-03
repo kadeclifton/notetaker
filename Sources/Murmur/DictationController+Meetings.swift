@@ -24,7 +24,14 @@ extension DictationController {
                     summarizer: self.meetingSummarizer(),
                     corrections: self.config.transcription.corrections)
                 let recorder = try await MeetingRecorder.start(setup)
-                recorder.onChange = { [weak self] in self?.onChange?() }
+                // The recorder reports every couple of seconds; the menu only shows its latest warning
+                // (the clock ticks by itself), so it hears about new warnings only.
+                self.meetingWarningsShown = recorder.warnings.count
+                recorder.onChange = { [weak self, weak recorder] in
+                    guard let self, let recorder, recorder.warnings.count != self.meetingWarningsShown else { return }
+                    self.meetingWarningsShown = recorder.warnings.count
+                    self.onChange?()
+                }
                 recorder.onTimeLimit = { [weak self] in self?.stopMeeting() }
                 recorder.onSaveFailed = { [weak self] message in self?.fail(message) }
                 self.meeting = recorder
@@ -38,6 +45,7 @@ extension DictationController {
             }
             self.meetingStatus = nil
             self.onChange?()
+            self.liveMeetingChanged()
             let found = await detected
             if self.useLocalLLM(found) {
                 self.meeting?.summarizer = self.meetingSummarizer()
@@ -64,7 +72,9 @@ extension DictationController {
         (try? HotkeySpec.parse(config.meeting.shortcut))?.displayName
     }
 
-    func stopMeeting(summarize: Bool = true, then: (@MainActor () -> Void)? = nil) {
+    /// `waitAtMost` caps how long the last pieces may take to transcribe (quitting does not wait on a
+    /// long backlog); nil waits for all of them.
+    func stopMeeting(summarize: Bool = true, waitAtMost: TimeInterval? = nil, then: (@MainActor () -> Void)? = nil) {
         guard let meeting, meetingStatus == nil else {
             // Nothing to stop, or it is already finishing (the transcript is saved as it goes).
             then?()
@@ -74,7 +84,7 @@ extension DictationController {
         play("Pop")
         onChange?()
         Task { [weak self] in
-            let url = await meeting.stop(summarize: summarize) { message in
+            let url = await meeting.stop(summarize: summarize, waitAtMost: waitAtMost) { message in
                 self?.meetingStatus = message
                 if self?.config.feedback.pill == true { self?.pill.show(.status(message)) }
                 self?.onChange?()
@@ -86,10 +96,16 @@ extension DictationController {
             self.meetingStatus = nil
             self.library.refresh()
             self.meetingNotesSaved()
-            if self.config.feedback.pill, url != nil {
+            if url == nil {
+                // The notes could not be written. The pill still says "Summarizing…": replace it with
+                // the problem, unless `onSaveFailed` is saying so right now.
+                if !self.pill.isFlashing { self.flash("Could not save the meeting notes", isError: true) }
+                self.refreshPill()
+            } else if self.config.feedback.pill {
                 self.pill.done("Meeting notes saved", seconds: 1.6) { [weak self] in self?.refreshPill() }
             }
             self.onChange?()
+            self.liveMeetingChanged()
             if let then {
                 then()
             } else if let url {

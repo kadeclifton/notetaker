@@ -68,6 +68,14 @@ public struct TranscriptionConfig: Codable, Equatable, Sendable {
     public var timeoutSeconds: Double = 60
 
     public init() {}
+
+    /// Names and terms to keep exactly as spelled: the vocabulary, then what corrections write.
+    public var termsToKeep: [String] {
+        var seen = Set<String>()
+        return (vocabulary + corrections.map(\.write))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
 }
 
 public struct WhisperCppConfig: Codable, Equatable, Sendable {

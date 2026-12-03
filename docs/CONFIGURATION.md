@@ -55,7 +55,7 @@ The modes apply to a modifier hotkey. A shortcut hotkey does what `modes.hotkey`
 | `transcription.whisperCpp.binary` | `""` | Empty: the whisper.cpp inside Murmur, else Homebrew's. |
 | `transcription.whisperCpp.keepModelLoaded` | `true` | Keep a background `whisper-server` with the model loaded. `false` runs `whisper-cli` for each dictation (slower, less memory). |
 | `transcription.whisperCpp.unloadAfterMinutes` | `15` | Free the model after this many idle minutes; `0` keeps it loaded. |
-| `transcription.whisperCpp.threads`, `serverPort` | `0`, `47813` | CPU threads (`0`: automatic) and the local server's port. |
+| `transcription.whisperCpp.threads`, `serverPort` | `0`, `47813` | CPU threads (`0`: automatic) and the local server's port. At the default, each macOS user gets their own port (47813 plus their user ID's last three digits), so two people signed in at once never share a server. |
 | `transcription.groqModel`, `openaiModel` | `"whisper-large-v3-turbo"`, `"whisper-1"` | The hosted Whisper models. |
 | `transcription.timeoutSeconds` | `60` | How long to wait for a transcription. |
 

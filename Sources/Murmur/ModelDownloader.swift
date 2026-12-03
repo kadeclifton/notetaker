@@ -74,6 +74,9 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
     let token: UUID
     weak var owner: ModelDownloader?
     private var moveError: String?
+    /// The last progress sent to the main thread. URLSession reports every chunk it receives,
+    /// hundreds of times a second on a fast line; the progress bar only needs whole percents.
+    private var reported = -1.0
 
     init(option: WhisperModelOption, token: UUID, owner: ModelDownloader) {
         self.option = option
@@ -85,6 +88,8 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         let fraction = DownloadCheck.fraction(written: totalBytesWritten, expected: totalBytesExpectedToWrite,
                                               fallback: Int64(option.megabytes) * 1_000_000)
+        guard DownloadCheck.isWorthReporting(fraction, after: reported) else { return }
+        reported = fraction
         let option = self.option
         let token = self.token
         let owner = self.owner

@@ -65,8 +65,12 @@ public enum Audio {
     /// Drops the silence before the first sound and after the last, keeping `padding` seconds on
     /// each side so no word is clipped. Holding the key a moment before talking no longer costs
     /// transcription time, and Whisper gets less silence to invent words for. All silence: unchanged.
-    public static func trimmingSilence(_ samples: [Float], threshold: Float = 0.0015, padding: TimeInterval = 0.3,
+    ///
+    /// With no `threshold`, "silence" is measured against the clip's own background
+    /// (`trimThreshold`), so a fan or an air conditioner does not count as sound.
+    public static func trimmingSilence(_ samples: [Float], threshold: Float? = nil, padding: TimeInterval = 0.3,
                                        sampleRate: Int = Audio.sampleRate) -> [Float] {
+        let threshold = threshold ?? trimThreshold(for: samples, sampleRate: sampleRate)
         let window = max(1, sampleRate / 50)
         var first: Int?
         var last = 0
@@ -85,6 +89,29 @@ public enum Audio {
         let to = min(samples.count, last + pad)
         if from == 0 && to == samples.count { return samples }
         return Array(samples[from..<to])
+    }
+
+    /// The level below which a clip counts as silent at its ends: 8 dB above its background noise,
+    /// but at least -56 dBFS (a quiet room) and at most -40 dBFS, so speech is never taken for silence.
+    static func trimThreshold(for samples: [Float], sampleRate: Int = Audio.sampleRate) -> Float {
+        min(max(noiseFloor(samples, sampleRate: sampleRate) * 2.5, 0.0015), 0.01)
+    }
+
+    /// The level of the clip's background: the RMS of a quiet 50 ms window (the 10th percentile),
+    /// which is the room's noise whenever the clip has pauses. 0 for an empty clip.
+    public static func noiseFloor(_ samples: [Float], sampleRate: Int = Audio.sampleRate) -> Float {
+        let window = max(1, sampleRate / 20)
+        guard samples.count > window else { return rms(samples) }
+        // Whole windows only: a few samples left over at the end say little about the room.
+        var levels: [Float] = []
+        levels.reserveCapacity(samples.count / window)
+        var start = 0
+        while start + window <= samples.count {
+            levels.append(rms(samples[start..<(start + window)]))
+            start += window
+        }
+        levels.sort()
+        return levels[levels.count / 10]
     }
 
     /// The RMS of the loudest 50 ms window: how loud the loudest moment is, ignoring single clicks.

@@ -96,8 +96,62 @@ final class FakeWhisperServer: WhisperServing, @unchecked Sendable {
     let baseURL = URL(string: "http://127.0.0.1:47813")!
     private let lock = NSLock()
     private var _starts = 0
+    private var _stops = 0
     var starts: Int { lock.withLock { _starts } }
+    var stops: Int { lock.withLock { _stops } }
     func ensureRunning() async throws { lock.withLock { _starts += 1 } }
+    func stopUnresponsive() { lock.withLock { _stops += 1 } }
+}
+
+/// A socket listening on a free port of 127.0.0.1, standing in for another program on that port.
+/// Close it with `close(_:)`.
+func listeningSocket() throws -> (fd: Int32, port: Int) {
+    struct CannotListen: Error {}
+    #if canImport(Glibc)
+    let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+    #else
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    #endif
+    guard fd >= 0 else { throw CannotListen() }
+    var address = sockaddr_in()
+    #if canImport(Darwin)
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = 0
+    address.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
+    }
+    guard bound == 0, listen(fd, 128) == 0 else {
+        close(fd)
+        throw CannotListen()
+    }
+    let named = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+    }
+    guard named == 0 else {
+        close(fd)
+        throw CannotListen()
+    }
+    return (fd, Int(UInt16(bigEndian: address.sin_port)))
+}
+
+/// Room noise: deterministic white noise with this RMS.
+func noise(seconds: Double, rms: Float, seed: UInt64 = 1) -> [Float] {
+    var state = seed
+    let scale = rms * Float(3).squareRoot()
+    return (0..<Int(seconds * 16_000)).map { _ in
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        let uniform = Float(state >> 40) / Float(1 << 24) // 0..<1
+        return (uniform * 2 - 1) * scale
+    }
+}
+
+/// A tone standing in for speech, at this peak level.
+func tone(seconds: Double, level: Float = 0.2) -> [Float] {
+    (0..<Int(seconds * 16_000)).map { sin(Float($0) / 5) * level }
 }
 
 /// The JSON body of a request, or an empty dictionary.

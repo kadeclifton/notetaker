@@ -76,11 +76,18 @@ private final class TapContext: @unchecked Sendable {
     private var keysTap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var hotkeyIsDown = false
-    /// Tap thread only: when the taps were last turned back on after a "tap disabled" event, and
-    /// the one pending retry, so that turning them back on can never become a loop.
+    /// Tap thread only: when the taps were last turned back on after a "tap disabled" event, how long
+    /// to wait before doing it again, and the one pending retry, so that turning them back on can
+    /// never become a loop.
     private var lastRestore: TimeInterval = 0
+    private var restoreDelay = TapContext.shortestRestoreDelay
     private var restoreTimer: CFRunLoopTimer?
-    private static let restoreInterval: TimeInterval = 1
+    /// The wait doubles each time macOS turns a tap off again soon after it was turned back on (as it
+    /// can while Secure Keyboard Entry is on): 1 s, 2 s, 4 s … up to a minute.
+    private static let shortestRestoreDelay: TimeInterval = 1
+    private static let longestRestoreDelay: TimeInterval = 60
+    /// A tap that stayed on this long since it was last turned back on starts over at the shortest wait.
+    private static let steadySeconds: TimeInterval = 10
     private let lock = NSLock()
     private var stopped = false
     /// Under `lock`: what the keys tap needs to be on for.
@@ -202,7 +209,7 @@ private final class TapContext: @unchecked Sendable {
             // A tap was turned off: by macOS (so key-ups may have been missed), or by Murmur itself
             // switching the keys tap off, which sends this too. Turn back on what should be on, and
             // ask the hardware whether the hotkey is really still down.
-            restoreTaps()
+            restoreTaps(afterDisable: true)
             if hotkeyIsDown && !hotkeyPhysicallyDown() { setHotkey(down: false) }
             return passThrough
         }
@@ -218,7 +225,12 @@ private final class TapContext: @unchecked Sendable {
         case let .modifier(key):
             if type == .flagsChanged {
                 if keyCode == key.keyCode {
-                    setHotkey(down: key.isDown(flags: flags))
+                    let down = key.isDown(flags: flags)
+                    // A press while the hotkey still counts as held means its release was missed
+                    // (the controller may already have ended that hold): start over, so this
+                    // press counts as a new one rather than being lost.
+                    if down && hotkeyIsDown { setHotkey(down: false) }
+                    setHotkey(down: down)
                 } else if hotkeyIsDown && !key.isDown(flags: flags) {
                     setHotkey(down: false)
                 }
@@ -264,20 +276,38 @@ private final class TapContext: @unchecked Sendable {
         }
     }
 
-    /// Turns the taps back on, at most once a second. If macOS keeps turning a tap off (as it can
-    /// while Secure Keyboard Entry is on), the next try waits for a timer instead of answering at
-    /// once, so this can never spin. Tap thread only.
-    private func restoreTaps() {
+    /// Turns back on whichever tap should be on but is not. If the taps were turned back on only a
+    /// moment ago, the next try waits for a timer instead of answering at once, and each such wait
+    /// is twice the last (up to a minute), so this can never spin even when macOS keeps turning
+    /// them off. Tap thread only.
+    private func restoreTaps(afterDisable: Bool) {
+        // Murmur switching the keys tap off itself also sends "tap disabled"; that needs nothing
+        // turned back on, only the keys tap matched to what it is wanted for (a no-op unless it differs).
+        guard tapsNeedRestoring() else {
+            updateKeysTap()
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastRestore >= Self.restoreInterval else {
-            scheduleRestore(after: Self.restoreInterval - (now - lastRestore))
+        // The taps stayed on for a good while since they were last turned back on: start over.
+        if afterDisable, now - lastRestore >= Self.steadySeconds { restoreDelay = Self.shortestRestoreDelay }
+        guard now - lastRestore >= restoreDelay else {
+            scheduleRestore(after: restoreDelay - (now - lastRestore))
             return
         }
         lastRestore = now
+        restoreDelay = min(restoreDelay * 2, Self.longestRestoreDelay)
         if let tap = lock.withLock({ self.tap }), !CGEvent.tapIsEnabled(tap: tap) {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
         updateKeysTap()
+    }
+
+    /// The main tap is off, or the keys tap is off while it is wanted.
+    private func tapsNeedRestoring() -> Bool {
+        let (tap, keys, keysWanted) = lock.withLock { (self.tap, keysTap, !stopped && (watchKeys || hotkeyHeld)) }
+        if let tap, !CGEvent.tapIsEnabled(tap: tap) { return true }
+        if let keys, keysWanted, !CGEvent.tapIsEnabled(tap: keys) { return true }
+        return false
     }
 
     private func scheduleRestore(after seconds: TimeInterval) {
@@ -286,7 +316,7 @@ private final class TapContext: @unchecked Sendable {
             guard let self else { return }
             self.restoreTimer = nil
             guard !self.lock.withLock({ self.stopped }) else { return }
-            self.restoreTaps()
+            self.restoreTaps(afterDisable: false)
         }
         restoreTimer = timer
         CFRunLoopAddTimer(loop, timer, .commonModes)

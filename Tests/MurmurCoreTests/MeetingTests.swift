@@ -20,6 +20,36 @@ final class AudioChunkerTests: XCTestCase {
         XCTAssertNil(chunker.flush())
     }
 
+    func testCutsAtTheLongestPauseNotTheQuietestMoment() {
+        // In a room with a little noise: a short, very quiet gap (a breath mid-sentence), then a
+        // long pause at the room's level (the end of a sentence). Both are in the last third.
+        let rate = 16_000
+        let audio = tone(22) + noise(seconds: 0.25, rms: 0.0005) + tone(3)
+            + noise(seconds: 0.8, rms: 0.0015, seed: 2) + tone(10)
+        let from = 20 * rate
+        let to = 30 * rate
+        let old = AudioChunker.quietestCut(in: audio, from: from, to: to)
+        XCTAssertEqual(Double(old) / Double(rate), 22.125, accuracy: 0.15, "the quietest 200 ms is the breath")
+        let cut = AudioChunker.cutPoint(in: audio, from: from, to: to)
+        XCTAssertEqual(Double(cut) / Double(rate), 25.65, accuracy: 0.1, "the middle of the long pause")
+    }
+
+    func testFindsPausesAgainstTheRoomsOwnNoise() {
+        // A fan at about -42 dBFS everywhere: no frame is anywhere near digital silence.
+        let rate = 16_000
+        let fan = { (seconds: Double, seed: UInt64) in noise(seconds: seconds, rms: 0.008, seed: seed) }
+        let speech = { (seconds: Double) in zip(self.tone(seconds), fan(seconds, 9)).map { $0 + $1 } }
+        let audio = speech(23) + fan(0.6, 3) + speech(4) + fan(0.3, 4) + speech(5)
+        let cut = AudioChunker.cutPoint(in: audio, from: 20 * rate, to: 30 * rate)
+        XCTAssertEqual(Double(cut) / Double(rate), 23.3, accuracy: 0.1)
+    }
+
+    func testWithoutAPauseCutsAtTheQuietestMomentAsBefore() {
+        let audio = tone(30)
+        XCTAssertEqual(AudioChunker.cutPoint(in: audio, from: 320_000, to: 480_000),
+                       AudioChunker.quietestCut(in: audio, from: 320_000, to: 480_000))
+    }
+
     func testKeepsTimeAcrossManyAppends() {
         var chunker = AudioChunker(target: 10)
         var chunks: [AudioChunk] = []
@@ -64,6 +94,39 @@ final class MeetingTranscriptTests: XCTestCase {
         ])
         XCTAssertEqual(transcript.withoutEcho().map(\.text),
                        ["We should ship the beta on Friday.", "Sounds good, I'll write the release notes.", "Yeah."])
+    }
+
+    /// The echo check as it was: every "Me" segment against every "Others" segment.
+    private func withoutEchoAllPairs(_ transcript: MeetingTranscript, window: TimeInterval = 20) -> [MeetingSegment] {
+        let others = transcript.segments.filter { $0.speaker == .others }
+        return transcript.segments.filter { segment in
+            guard segment.speaker == .me else { return true }
+            let nearby = others.filter { abs($0.start - segment.start) <= window }.map(\.text).joined(separator: " ")
+            return !MeetingTranscript.isEcho(segment.text, of: nearby)
+        }
+    }
+
+    func testEchoCheckOnALongMeetingMatchesTheFullComparison() {
+        // Two hours, with a few phrases said over and over so plenty of "Me" segments are echoes.
+        let phrases = ["we should ship the beta on friday", "can you share your screen", "let's move on to the roadmap",
+                       "I think the numbers look good", "sounds good to me", "yeah", "who owns the release notes"]
+        var state: UInt64 = 42
+        func next(_ bound: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        var segments: [MeetingSegment] = []
+        var time: TimeInterval = 0
+        for _ in 0..<3000 {
+            time += Double(next(50)) / 10 // 0 to 5 s apart, sometimes at the same moment
+            segments.append(MeetingSegment(start: time, speaker: next(2) == 0 ? .me : .others, text: phrases[next(phrases.count)]))
+        }
+        let transcript = MeetingTranscript(segments: segments)
+        let kept = transcript.withoutEcho()
+        XCTAssertEqual(kept, withoutEchoAllPairs(transcript))
+        XCTAssertLessThan(kept.count, segments.count, "some echoes were found")
+        XCTAssertEqual(transcript.withoutEcho(window: 3), withoutEchoAllPairs(transcript, window: 3))
+        XCTAssertEqual(transcript.withoutEcho(window: 0), withoutEchoAllPairs(transcript, window: 0))
     }
 
     func testClock() {

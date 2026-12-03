@@ -3,6 +3,32 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](../../releases).
 
+## 0.3.5
+
+- **Quicker after you let go.** Every request to the speech model used to run it twice over the
+  audio, once just to work out a language that was already set. Now it runs once, which saves
+  0.1 to 1 second on every dictation and every meeting piece. The model also starts up faster.
+- **Cleaner text.** No more stray spaces inside words or before full stops ("Kub ernetes", "the
+  store ."). "Thank you." and similar words that the model invents from silence or a fan are
+  dropped, and so are repeated loops. A real "thank you" stays. Long dictations break at your real
+  pauses rather than mid-sentence. Trimming silence works in noisy rooms too. Sound captions the
+  model writes for background noise, like "(water rushing)", are dropped.
+- **Cleanup keeps your words.** Clean up now knows your vocabulary and corrections. If it drops one
+  of them or changes too many words, Murmur types what you said instead and tells you why.
+- **Meeting notes keep the thread.** Each piece of a meeting is transcribed knowing what that person
+  said just before, so names and sentences carry across the cuts.
+- **Keeps listening when the mic changes.** A dictation that loses its microphone (AirPods
+  connecting, a USB mic unplugged) carries on with the current one. In a meeting, call audio is
+  rebuilt when the device playing it goes away.
+- **Nothing left running.** The meeting window stops animating once the meeting is over. A stray fn
+  press no longer reloads the speech model for good. The permission retry backs off instead of
+  running every 2 seconds. The menu bar icon only redraws when it changes. Sleep, screen lock and
+  switching users drop a recording in progress. A failed meeting start lets go of the mic and call
+  audio. Only one speech server ever runs, it restarts if it hangs, and each macOS user gets their
+  own.
+- **"Balanced" is the default on every Mac,** 8 GB ones included: it's much more accurate than
+  "Fastest" for little extra time.
+
 ## 0.3.4
 
 - **The battery drain is fixed at its real cause.** Murmur listens to the keyboard in two parts,

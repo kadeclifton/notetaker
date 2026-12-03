@@ -47,8 +47,9 @@ extension Permissions {
 
     /// Some permissions (Input Monitoring, Screen Recording) make macOS quit Murmur, and its
     /// "Reopen" does not always bring a menu bar app back. A small shell loop waits for this process
-    /// to end and opens Murmur again if nothing else did. It gives up after 15 minutes, and a Quit
-    /// from Murmur's own menu cancels it.
+    /// to end and opens Murmur again if nothing else did. It looks every 2 s (each look starts a
+    /// `sleep` process), gives up after 15 minutes, and a Quit from Murmur's own menu cancels it.
+    /// Call it only right before sending someone to switch such a permission on.
     @MainActor
     static func reopenIfQuit() {
         guard reopenWatch?.isRunning != true else { return }
@@ -59,13 +60,26 @@ extension Permissions {
             end=$((SECONDS + 900))
             while kill -0 \(pid) 2>/dev/null; do
               [ $SECONDS -gt $end ] && exit 0
-              sleep 0.5
+              sleep 2
             done
             sleep 2
             pgrep -xq Murmur || /usr/bin/open "$0"
             """, Bundle.main.bundleURL.path]
         try? process.run()
         reopenWatch = process
+    }
+
+    @MainActor private static var offeredScreenRecording = false
+
+    /// Call audio could not start for a meeting: opens the Screen & System Audio Recording pane, ready
+    /// to reopen Murmur when macOS quits it for the change. Once per launch, so a Mac where it stays
+    /// off is not sent to System Settings (and watched for 15 minutes) at every meeting.
+    @MainActor
+    static func offerScreenRecording() {
+        guard !offeredScreenRecording else { return }
+        offeredScreenRecording = true
+        Permissions.reopenIfQuit()
+        Permissions.open(.screenRecording)
     }
 
     /// Quitting on purpose: don't bring Murmur back.

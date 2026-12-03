@@ -66,10 +66,11 @@ public struct WhisperModelOption: Sendable, Hashable, Identifiable {
     /// The ".en" models (Fastest, Balanced) only understand English.
     public var isEnglishOnly: Bool { id.hasSuffix(".en") }
 
-    /// The speech model to start with on a Mac with this much memory: an 8 GB MacBook Air feels
-    /// snappier with the small model; anything bigger handles the balanced one easily.
+    /// The speech model to start with on a Mac with this much memory. The balanced model needs
+    /// under 1 GB loaded and makes noticeably fewer mistakes than the fastest, so every Mac with
+    /// 8 GB or more gets it; only a Mac with less starts on the fastest.
     public static func recommended(memoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> WhisperModelOption {
-        Double(memoryBytes) / Double(1 << 30) < 12 ? .base : .small
+        Double(memoryBytes) / Double(1 << 30) < 8 ? .base : .small
     }
 }
 

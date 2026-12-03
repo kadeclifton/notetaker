@@ -86,7 +86,7 @@ extension Config {
         if t.whisperCpp.keepModelLoaded,
            let server = WhisperCppTranscriber.locateServer(configuredCli: t.whisperCpp.binary, environment: env) {
             let settings = WhisperServer.Settings(
-                binary: server, model: model, port: t.whisperCpp.serverPort,
+                binary: server, model: model, port: WhisperServer.port(forSetting: t.whisperCpp.serverPort),
                 threads: t.whisperCpp.threads > 0 ? t.whisperCpp.threads : WhisperCppTranscriber.defaultThreads,
                 language: t.language.isEmpty ? "auto" : t.language.lowercased())
             return WhisperServerTranscriber(server: WhisperServer.shared(settings),
@@ -106,7 +106,8 @@ extension Config {
         guard c.enabled,
               let chat = try makeChatModel(provider: c.provider, model: c.model, env: env, local: local, client: client)
         else { return nil }
-        return LLMCleaner(chat: chat, timeout: c.timeoutSeconds, extraInstructions: c.extraInstructions)
+        return LLMCleaner(chat: chat, timeout: c.timeoutSeconds, extraInstructions: c.extraInstructions,
+                          vocabulary: transcription.termsToKeep)
     }
 
     /// Builds the Compose writer, or nil when `auto` finds no model to use. Editing a selection
@@ -149,7 +150,8 @@ extension Config {
             guard let local, let picked = local.pickModel(preferred: model, for: purpose)
                     ?? local.pickModel(preferred: model, for: .summary) else { throw SetupError.noLocalLLM }
             if local.isOllama {
-                return OllamaChat(model: picked, client: client, skipIfNotLoaded: purpose == .cleanup)
+                return OllamaChat(model: picked, client: client, skipIfNotLoaded: purpose == .cleanup,
+                                  contextTokens: purpose == .summary ? MeetingSummarizer.contextTokens : nil)
             }
             return OpenAICompatibleChat(service: local.server, baseURL: local.baseURL, apiKey: nil, model: picked, client: client)
         }
@@ -208,6 +210,8 @@ public struct DictationPipeline: Sendable {
     public var voiceCommands: Bool
     /// "Always write X as Y", applied to every transcript and to the cleaned-up text.
     public var corrections: [Correction] = []
+    /// Names and terms cleanup must not drop: the vocabulary and what corrections write.
+    public var vocabulary: [String] = []
 
     public init(transcriber: Transcriber, cleaner: TextCleaner?, language: String?, prompt: String?,
                 snippets: [Snippet] = [], voiceCommands: Bool = false) {
@@ -234,6 +238,7 @@ public struct DictationPipeline: Sendable {
             voiceCommands: mode == .dictate || mode == .clean
         )
         corrections = config.transcription.corrections
+        self.vocabulary = config.transcription.termsToKeep
     }
 
     /// A sentence for the menu's "Last issue" line, not an NSError dump.
@@ -264,9 +269,11 @@ public struct DictationPipeline: Sendable {
         let transcribeStart = Date()
         let heard: String
         if let early = try await incremental?.finish() {
+            // Each piece was checked against its own audio and prompt.
             heard = early
         } else {
-            heard = try await transcriber.transcribe(wav: Audio.preparedWAV(samples), language: language, prompt: prompt)
+            let text = try await transcriber.transcribe(wav: Audio.preparedWAV(samples), language: language, prompt: prompt)
+            heard = TranscriptFilter.clean(text, levels: AudioLevels(samples), prompts: [prompt].compactMap { $0 })
         }
         let transcribeSeconds = Date().timeIntervalSince(transcribeStart)
         try Task.checkCancellation()
@@ -298,10 +305,11 @@ public struct DictationPipeline: Sendable {
         do {
             let output = try await cleaner.clean(transcript, context: context)
             try Task.checkCancellation()
-            switch CleanupGuard.check(raw: transcript, cleaned: CleanupPrompt.unwrap(output, raw: transcript)) {
+            // Cleanup may "fix" a corrected word back; the corrections go on once more before the check.
+            let cleaned = Corrections.apply(corrections, to: CleanupPrompt.unwrap(output, raw: transcript))
+            switch CleanupGuard.check(raw: transcript, cleaned: cleaned, vocabulary: vocabulary) {
             case let .accept(text):
-                // Cleanup may "fix" a corrected word back; apply the corrections once more.
-                result = PipelineResult(transcript: transcript, text: Corrections.apply(corrections, to: text), cleanupProblem: nil)
+                result = PipelineResult(transcript: transcript, text: text, cleanupProblem: nil)
             case let .reject(reason):
                 result = PipelineResult(transcript: transcript, text: transcript, cleanupProblem: "Cleanup ignored: \(reason)")
             }

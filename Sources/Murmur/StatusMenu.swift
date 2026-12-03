@@ -19,6 +19,16 @@ final class StatusMenu: NSObject {
     private var pulseDim = false
     /// While a meeting records, the clock next to the icon, once a second. Nothing ticks otherwise.
     private var clockTimer: Timer?
+    /// The bars in each style, drawn once.
+    private var iconImages: [MenuBarIcon.Style: NSImage] = [:]
+    /// What the button shows now, so it is only redrawn when that changes.
+    private var shownIcon: Icon?
+
+    /// The menu bar icon's look, apart from the meeting clock.
+    private enum Icon: Equatable {
+        case bars(MenuBarIcon.Style)
+        case warning
+    }
 
     init(controller: DictationController) {
         self.controller = controller
@@ -28,6 +38,10 @@ final class StatusMenu: NSObject {
             button.action = #selector(clicked)
             // Opens on press, like a menu, not on release.
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            // The meeting clock's digits all the same width, so the item does not change width (and
+            // move the whole menu bar) every second.
+            let size = button.font?.pointSize ?? NSFont.systemFontSize
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
         }
         updateIcon()
     }
@@ -41,7 +55,7 @@ final class StatusMenu: NSObject {
             return
         }
         if !panel.isOpen {
-            controller.detectLocalLLM()
+            controller.menuWillOpen()
             panel.model.state = makeState()
         }
         panel.toggle(under: button)
@@ -65,29 +79,41 @@ final class StatusMenu: NSObject {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
     }
 
+    /// Called on every change the controller reports; the button is only touched when what it shows
+    /// changes, so most calls redraw nothing.
     func updateIcon() {
         // Murmur's own wave for its normal states; a warning symbol when something needs attention.
-        let image: NSImage?
+        let icon: Icon
         if controller.meeting != nil {
-            image = MenuBarIcon.image(.recording)
+            icon = .bars(.recording)
         } else if !controller.enabled {
-            image = MenuBarIcon.image(.off)
+            icon = .bars(.off)
         } else if controller.isRecording {
-            image = MenuBarIcon.image(.recording)
+            icon = .bars(.recording)
         } else if !controller.hotkeyIsListening || !controller.problems.isEmpty {
-            image = symbol("exclamationmark.triangle")
+            icon = .warning
         } else if controller.isWorking {
-            image = MenuBarIcon.image(pulseDim ? .off : .idle)
+            icon = .bars(pulseDim ? .off : .idle)
         } else {
-            image = MenuBarIcon.image(.idle)
+            icon = .bars(.idle)
         }
         updatePulse()
         updateClock()
-        statusItem.button?.image = image
-        statusItem.button?.setAccessibilityLabel(controller.meeting != nil ? "Murmur, recording meeting notes"
-            : controller.isRecording ? "Murmur, listening" : "Murmur")
-        statusItem.button?.imagePosition = .imageLeft
-        statusItem.button?.toolTip = controller.enabled ? "Murmur: " + controller.modesDescription : "Murmur is off"
+        if let button = statusItem.button {
+            if icon != shownIcon {
+                shownIcon = icon
+                switch icon {
+                case let .bars(style): button.image = barsImage(style)
+                case .warning: button.image = symbol("exclamationmark.triangle")
+                }
+                button.imagePosition = .imageLeft
+            }
+            let label = controller.meeting != nil ? "Murmur, recording meeting notes"
+                : controller.isRecording ? "Murmur, listening" : "Murmur"
+            if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
+            let tip = controller.enabled ? "Murmur: " + controller.modesDescription : "Murmur is off"
+            if button.toolTip != tip { button.toolTip = tip }
+        }
         if panel.isOpen {
             let state = makeState()
             if state != panel.model.state {
@@ -120,21 +146,33 @@ final class StatusMenu: NSObject {
         guard let meeting = controller.meeting else {
             clockTimer?.invalidate()
             clockTimer = nil
-            statusItem.button?.title = ""
+            setTitle("")
             return
         }
-        statusItem.button?.title = " " + MeetingTranscript.clock(meeting.elapsed)
+        setTitle(" " + MeetingTranscript.clock(meeting.elapsed))
         guard clockTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let meeting = self.controller.meeting else { return }
-                self.statusItem.button?.title = " " + MeetingTranscript.clock(meeting.elapsed)
+                self.setTitle(" " + MeetingTranscript.clock(meeting.elapsed))
             }
         }
         // A little slack lets macOS batch this wake-up with others.
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         clockTimer = timer
+    }
+
+    private func setTitle(_ title: String) {
+        guard let button = statusItem.button, button.title != title else { return }
+        button.title = title
+    }
+
+    private func barsImage(_ style: MenuBarIcon.Style) -> NSImage {
+        if let image = iconImages[style] { return image }
+        let image = MenuBarIcon.image(style)
+        iconImages[style] = image
+        return image
     }
 
     private func symbol(_ name: String) -> NSImage? {

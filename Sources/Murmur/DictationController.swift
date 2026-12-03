@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CoreGraphics
 import MurmurCore
 
 /// Owns the whole flow: hotkey → microphone → transcription → cleanup → insertion, and the meeting
@@ -20,7 +21,30 @@ final class DictationController {
     let pill = PillController()
     private var tickTimer: Timer?
     private var tapRetryTimer: Timer?
+    /// How long until the next try at the keyboard tap while macOS refuses it: 2 s, doubling to a minute.
+    private var tapRetryDelay: TimeInterval = 2
+    /// macOS says the permission is there, but the tap still cannot be made: only a fresh start of
+    /// Murmur can use it. Nothing is retried until then.
+    private var hotkeyNeedsRelaunch = false
+    /// The permission the hotkey needs was taken away while its tap was running. Checked when the
+    /// menu or Settings opens and when Murmur becomes active.
+    private var hotkeyPermissionLost = false
+    /// Settings is recording a new hotkey: the old one must not come back meanwhile.
+    private var hotkeyPaused = false
     private var hotkeySpec: HotkeySpec = .modifier(.fn)
+    /// Set by `start()`. The screenshot tests use a controller that never starts, and nothing that
+    /// touches the keyboard, permissions or the system may run for it.
+    private(set) var isStarted = false
+    /// System Settings opens by itself for a denied microphone once per launch, not on every press.
+    private var openedMicrophoneSettings = false
+    /// Sleep, wake, screen lock, user switch and Murmur becoming active.
+    private var systemObservers: [NSObjectProtocol] = []
+    /// Ticks since the last check that a held hotkey is still physically down.
+    private var ticksSinceKeyCheck = 0
+    /// The typing speed's widget update waits for the stepper to settle.
+    private var typingSpeedUpdate: Task<Void, Never>?
+    /// How many warnings the meeting being recorded had when the menu last heard about it.
+    var meetingWarningsShown = 0
 
     /// ⌃, ⌃⌥ or ⇧ held with the hotkey during this recording; picks dictate, clean, compose or edit.
     private var modeKeys: ModeKeys = .plain
@@ -76,8 +100,13 @@ final class DictationController {
     /// single taps stay silent. The microphone itself starts at once so no word is clipped.
     private var recordingAnnounced = false
 
-    /// Problems worth showing in the menu: bad settings, a missing model or key.
-    var problems: [String] { setupProblems + (pipelineProblem.map { [$0] } ?? []) }
+    /// Problems worth showing in the menu: bad settings, a missing model or key, a relaunch needed.
+    var problems: [String] {
+        setupProblems + (pipelineProblem.map { [$0] } ?? []) + (hotkeyNeedsRelaunch ? [Self.relaunchProblem] : [])
+    }
+
+    static let relaunchProblem = "Quit and reopen Murmur to finish turning on the hotkey: macOS applies the new "
+        + "permission only when Murmur starts again."
     private var setupProblems: [String] = []
     private var pipelineProblem: String?
     /// The last thing that went wrong, for Settings and Copy Diagnostics. Each new one is logged.
@@ -136,11 +165,15 @@ final class DictationController {
     var isRecording: Bool { machine.isRecording }
     /// Transcribing, cleaning up or composing: the menu bar wave pulses.
     var isWorking: Bool { !jobs.isEmpty || compose.session?.isBusy == true }
-    var hotkeyIsListening: Bool { hotkeys.isRunning }
+    var hotkeyIsListening: Bool { hotkeys.isRunning && !hotkeyPermissionLost }
     var hotkeyDescription: String { hotkeySpec.displayName }
 
     func start() {
+        isStarted = true
         AppleSpeech.register()
+        Updater.sweepLeftovers()
+        CoreMLInstaller.sweepLeftovers()
+        observeSystem()
         hotkeys.onInput = { [weak self] input, time in self?.handle(input, at: time) }
         hotkeys.onModifiers = { [weak self] modifiers in self?.modifiersChanged(modifiers) }
         downloader.onFinished = { [weak self] option in self?.useWhisperModel(option) }
@@ -315,8 +348,22 @@ final class DictationController {
         }
         let summarize = config.meeting.summarize
         summaryName = meetingSummarizer()?.name ?? (summarize ? "off (no API key or local model)" : "off")
-        // A newly chosen cleanup model: load it now so the first dictation does not wait.
-        if cleanupOllamaModel != previousOllamaModel { keepCleanupModelLoaded() }
+        // A newly chosen cleanup model: load it now so the first dictation does not wait, and let
+        // Ollama free the one it replaces (kept loaded for up to the chosen time otherwise).
+        if cleanupOllamaModel != previousOllamaModel {
+            if let previousOllamaModel, isStarted { Self.unloadOllamaModel(previousOllamaModel) }
+            keepCleanupModelLoaded()
+        }
+    }
+
+    /// Asks Ollama to free a model now (`keep_alive` 0). Nothing happens if Ollama has gone.
+    private static func unloadOllamaModel(_ model: String) {
+        Task.detached {
+            var request = LocalLLM.keepAliveRequest(model: model, keepAlive: .fiveMinutes)
+            let body: [String: Any] = ["model": model, "keep_alive": 0]
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            _ = try? await URLSessionHTTPClient().send(request)
+        }
     }
 
     private static func ollamaModel(of cleaner: TextCleaner?) -> String? {
@@ -386,11 +433,17 @@ final class DictationController {
     }
 
     func showSettings(tab: SettingsTab? = nil) {
+        recheckPermissions()
         settingsWindow.show(tab: tab)
     }
 
     func showLiveMeeting() {
         liveMeeting.show(controller: self)
+    }
+
+    /// A meeting started or ended: the transcript window, if open, shows it at once and follows it.
+    func liveMeetingChanged() {
+        liveMeeting.refreshIfOpen()
     }
 
     func openMeetingsFolder() {
@@ -415,13 +468,8 @@ final class DictationController {
 
     /// Cached: Settings redraws often, and macOS says when microphones change.
     var microphones: [InputDevice] {
+        observeMicrophones()
         if let cachedMicrophones { return cachedMicrophones }
-        if stopObservingMicrophones == nil {
-            stopObservingMicrophones = AudioDevices.observeChanges { [weak self] in
-                self?.cachedMicrophones = nil
-                self?.onChange?()
-            }
-        }
         let inputs = AudioDevices.inputs()
         cachedMicrophones = inputs
         return inputs
@@ -429,7 +477,26 @@ final class DictationController {
     private var cachedMicrophones: [InputDevice]?
     private var stopObservingMicrophones: (() -> Void)?
     var microphoneUID: String? { AudioDevices.preferredUID }
-    var defaultMicrophoneName: String? { AudioDevices.systemDefault()?.name }
+    /// Cached like `microphones`: finding the default reads every device.
+    var defaultMicrophoneName: String? {
+        observeMicrophones()
+        if !defaultMicrophoneCached {
+            cachedDefaultMicrophoneName = AudioDevices.systemDefault()?.name
+            defaultMicrophoneCached = true
+        }
+        return cachedDefaultMicrophoneName
+    }
+    private var cachedDefaultMicrophoneName: String?
+    private var defaultMicrophoneCached = false
+
+    private func observeMicrophones() {
+        guard stopObservingMicrophones == nil else { return }
+        stopObservingMicrophones = AudioDevices.observeChanges { [weak self] in
+            self?.cachedMicrophones = nil
+            self?.defaultMicrophoneCached = false
+            self?.onChange?()
+        }
+    }
 
     /// nil follows the system default.
     func setMicrophone(_ uid: String?) {
@@ -458,9 +525,15 @@ final class DictationController {
     }
 
     /// The typing speed changed in Settings: the menu panel and the widget show the new time saved.
+    /// The widget is redrawn once the stepper has settled for a second, not at every step.
     func typingSpeedChanged() {
-        updateWidget(urgent: true)
         onChange?()
+        typingSpeedUpdate?.cancel()
+        typingSpeedUpdate = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.updateWidget(urgent: true)
+        }
     }
 
     /// Counts the words, adds the text to Recent and tells the widget.
@@ -516,7 +589,7 @@ final class DictationController {
     /// and the login item. Then the app goes to the Trash and quits.
     func removeMurmur() {
         if meeting != nil {
-            stopMeeting(summarize: false) { [weak self] in self?.removeMurmur() }
+            stopMeeting(summarize: false, waitAtMost: 20) { [weak self] in self?.removeMurmur() }
             return
         }
         cancelEverything()
@@ -549,6 +622,9 @@ final class DictationController {
     /// While the hotkey picker listens, the old hotkey must not start a dictation.
     func pauseHotkey() {
         cancelEverything()
+        hotkeyPaused = true
+        tapRetryTimer?.invalidate()
+        tapRetryTimer = nil
         hotkeys.stop()
     }
 
@@ -571,19 +647,84 @@ final class DictationController {
     private func installHotkey() {
         tapRetryTimer?.invalidate()
         tapRetryTimer = nil
+        hotkeyPaused = false
+        hotkeyNeedsRelaunch = false
+        hotkeyPermissionLost = false
+        tapRetryDelay = 2
         if hotkeys.start(spec: hotkeySpec) { return }
-        // No permission yet. Ask once, then keep trying quietly until it is granted.
+        // No permission yet. Ask once, then try again quietly, less and less often, until it is granted.
         if hotkeySpec.isModifierOnly { Permissions.requestInputMonitoring() } else { Permissions.promptAccessibility() }
-        tapRetryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if self.hotkeys.start(spec: self.hotkeySpec) {
-                    self.tapRetryTimer?.invalidate()
-                    self.tapRetryTimer = nil
-                    self.onChange?()
-                }
+        scheduleHotkeyRetry()
+    }
+
+    /// Whether macOS says Murmur may have the hotkey's tap: a modifier hotkey only listens (Input
+    /// Monitoring, or Accessibility, which includes it); a shortcut is swallowed (Accessibility).
+    /// Cheap, unlike trying to make the tap.
+    private var hotkeyPermissionGranted: Bool {
+        hotkeySpec.isModifierOnly ? Permissions.inputMonitoring || Permissions.accessibility : Permissions.accessibility
+    }
+
+    private func scheduleHotkeyRetry() {
+        tapRetryTimer?.invalidate()
+        let timer = Timer(timeInterval: tapRetryDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.retryHotkey(checkPermissionFirst: true) }
+        }
+        timer.tolerance = tapRetryDelay / 5
+        RunLoop.main.add(timer, forMode: .common)
+        tapRetryTimer = timer
+    }
+
+    /// Tries to make the hotkey's tap again, if it is not running: on the retry timer (only once
+    /// macOS reports the permission, so a missing one costs nothing), and whenever the menu opens or
+    /// Murmur becomes active (always, in case that report is wrong).
+    private func retryHotkey(checkPermissionFirst: Bool) {
+        guard isStarted, !hotkeyPaused, !hotkeyNeedsRelaunch, !hotkeys.isRunning else { return }
+        tapRetryTimer?.invalidate()
+        tapRetryTimer = nil
+        let granted = hotkeyPermissionGranted
+        if granted || !checkPermissionFirst {
+            if hotkeys.start(spec: hotkeySpec) {
+                tapRetryDelay = 2
+                onChange?()
+                return
+            }
+            // The permission this kind of tap needs, exactly (no stand-in).
+            let allowed = hotkeySpec.isModifierOnly ? Permissions.inputMonitoring : Permissions.accessibility
+            if allowed {
+                // Allowed, yet macOS still refuses the tap: Input Monitoring only reaches a freshly
+                // started process. Say so in the menu instead of trying forever.
+                hotkeyNeedsRelaunch = true
+                onChange?()
+                return
             }
         }
+        tapRetryDelay = min(60, tapRetryDelay * 2)
+        scheduleHotkeyRetry()
+    }
+
+    /// The menu is opening: look again at what may have changed while it was closed.
+    func menuWillOpen() {
+        detectLocalLLM()
+        recheckPermissions()
+    }
+
+    /// A permission switched on or off in System Settings shows up here: a hotkey that could not
+    /// start is tried again, and one whose permission was taken away is reported (and installed
+    /// afresh once the permission is back, as macOS may have stopped its tap).
+    func recheckPermissions() {
+        guard isStarted, !hotkeyPaused else { return }
+        guard hotkeys.isRunning else {
+            retryHotkey(checkPermissionFirst: false)
+            return
+        }
+        let lost = !hotkeyPermissionGranted
+        guard lost != hotkeyPermissionLost else { return }
+        if lost {
+            hotkeyPermissionLost = true
+        } else {
+            installHotkey()
+        }
+        onChange?()
     }
 
     // MARK: Hotkey handling
@@ -603,6 +744,9 @@ final class DictationController {
     }
 
     private func run(_ actions: [DictationAction]) {
+        // Key events that change nothing the menu shows (a release while idle, the first release of
+        // a double-tap) leave it as it is.
+        guard !actions.isEmpty else { return }
         for action in actions {
             switch action {
             case .startRecording:
@@ -663,12 +807,9 @@ final class DictationController {
 
     private func startRecording() {
         recordingAnnounced = false
+        ticksSinceKeyCheck = 0
         modeKeys = .plain
         applyMode()
-        // If the speech model was unloaded while idle, load it again while you talk.
-        idleTimer?.invalidate()
-        idleTimer = nil
-        warmWhisperServer()
         startEarlyTranscription()
         recorder.start { [weak self] error in
             guard let self, let error else { return }
@@ -677,7 +818,12 @@ final class DictationController {
                 self.stopTicking()
             }
             self.fail("\(error)")
-            if Permissions.microphone == .denied { Permissions.open(.microphone) }
+            self.rearmIdleUnload()
+            // System Settings opens by itself once per launch; after that the message says where to go.
+            if Permissions.microphone == .denied, !self.openedMicrophoneSettings {
+                self.openedMicrophoneSettings = true
+                Permissions.open(.microphone)
+            }
         }
         tickTimer?.invalidate()
         tickTimer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
@@ -695,6 +841,7 @@ final class DictationController {
                 let text = await early.textSoFar()
                 guard let self, self.machine.isRecording, self.early === early, self.pill.model.liveText != text else { return }
                 self.pill.model.liveText = text
+                self.pill.relayout()
             }
         }
         let actions = machine.handle(.tick, at: now)
@@ -702,14 +849,58 @@ final class DictationController {
             run(actions)
             return
         }
+        if holdEndedUnnoticed() { return }
         if !recordingAnnounced, case .holding = machine.state, machine.elapsed(at: now) >= machine.timing.tapMax {
             announceRecording()
         }
-        guard recordingAnnounced else { return }
-        pill.model.elapsed = machine.elapsed(at: now)
-        pill.model.remaining = machine.remaining(at: now)
+        guard recordingAnnounced, config.feedback.pill else { return }
+        // The clock shows whole seconds: it, and the pill's size, change once a second. The level
+        // meter moves at every tick.
+        let elapsed = machine.elapsed(at: now)
+        if Int(elapsed) != Int(pill.model.elapsed) {
+            pill.model.elapsed = elapsed
+            pill.model.remaining = machine.remaining(at: now)
+            pill.relayout()
+        }
         pill.model.level = recorder.level
-        if config.feedback.pill { pill.relayout() }
+    }
+
+    /// About once a second while the hotkey is held: if it is no longer physically down, its release
+    /// was missed (the Mac slept, the screen locked, the keyboard tap was off for a moment), so the
+    /// recording ends as if it had been let go. True when it did.
+    private func holdEndedUnnoticed() -> Bool {
+        guard case .holding = machine.state else {
+            ticksSinceKeyCheck = 0
+            return false
+        }
+        ticksSinceKeyCheck += 1
+        guard ticksSinceKeyCheck >= Self.ticksPerDrain else { return false }
+        ticksSinceKeyCheck = 0
+        guard !hotkeyPhysicallyDown else { return false }
+        run(machine.handle(.hotkeyUp, at: now))
+        return true
+    }
+
+    /// Whether the hotkey is held right now, as the keyboard reports it. For a left or right
+    /// modifier, either side counts, so a missed release is only assumed when no such key is down.
+    private var hotkeyPhysicallyDown: Bool {
+        switch hotkeySpec {
+        case let .modifier(key):
+            let flags = CGEventSource.flagsState(.combinedSessionState)
+            return key.isDown(flags: flags.rawValue) || flags.contains(Self.flag(for: key))
+        case let .shortcut(code, _, _):
+            return CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code))
+        }
+    }
+
+    private static func flag(for key: ModifierKey) -> CGEventFlags {
+        switch key {
+        case .fn: return .maskSecondaryFn
+        case .leftControl, .rightControl: return .maskControl
+        case .leftOption, .rightOption: return .maskAlternate
+        case .leftCommand, .rightCommand: return .maskCommand
+        case .leftShift, .rightShift: return .maskShift
+        }
     }
 
     private func stopTicking() {
@@ -717,12 +908,53 @@ final class DictationController {
         tickTimer = nil
     }
 
-    /// First sign the user gets that we are recording: a sound and the pill.
+    /// First sign the user gets that we are recording: a sound and the pill. Only now, past a tap
+    /// or a key chord like fn+arrow, is a speech model unloaded while idle loaded again.
     private func announceRecording() {
         guard let mode = machine.mode else { return }
-        if !recordingAnnounced { play("Tink") }
+        if !recordingAnnounced {
+            play("Tink")
+            warmWhisperServer()
+        }
         recordingAnnounced = true
         showRecordingPill(mode)
+    }
+
+    /// The Mac is going to sleep, its screen locked or another user took over: a dictation being
+    /// recorded is dropped, as the hotkey's release would never be seen.
+    private func interruptRecording() {
+        guard machine.isRecording else { return }
+        machine.reset()
+        recordingAnnounced = false
+        stopTicking()
+        recorder.stop { _ in }
+        cancelEarly()
+        refreshPill()
+        rearmIdleUnload()
+        onChange?()
+    }
+
+    private func observeSystem() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            systemObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.interruptRecording() }
+            })
+        }
+        systemObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.interruptRecording() }
+        })
+        // Ollama or LM Studio may have started or stopped while the Mac slept.
+        systemObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                     queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.detectLocalLLM() }
+        })
+        // Back from System Settings, perhaps with a permission switched on or off.
+        systemObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recheckPermissions() }
+        })
     }
 
     private func showRecordingPill(_ mode: RecordingMode) {
@@ -747,11 +979,15 @@ final class DictationController {
         case .escape, .singleTap, .chord:
             refreshPill()
         }
+        rearmIdleUnload()
     }
 
     private func finishRecording(_ reason: FinishReason) {
         recordingAnnounced = false
         stopTicking()
+        // The idle countdown starts again now; it waits while a transcription or Compose is still
+        // working, so every way this can end (too short, silent, an error, Compose) is covered.
+        scheduleIdleUnload()
         play("Pop")
         let mode = currentMode
         let target = NSWorkspace.shared.frontmostApplication
@@ -815,7 +1051,7 @@ final class DictationController {
         // Apple's engine is quick enough to take short pieces, so the words show in the pill as you talk.
         let pieceSeconds: TimeInterval = config.transcription.engine == .apple ? 5 : 20
         early = EarlyTranscription(transcriber: pipeline.transcriber, language: pipeline.language, prompt: pipeline.prompt,
-                                   pieceSeconds: pieceSeconds)
+                                   pieceSeconds: pieceSeconds, corrections: pipeline.corrections)
     }
 
     private func cancelEarly() {
@@ -867,6 +1103,7 @@ final class DictationController {
         if machine.isRecording {
             recorder.stop { _ in }
             machine.reset()
+            rearmIdleUnload()
         }
         cancelEarly()
         recordingAnnounced = false
@@ -917,7 +1154,7 @@ final class DictationController {
         idleTimer = nil
         let minutes = config.transcription.whisperCpp.unloadAfterMinutes
         guard minutes > 0, whisperServer != nil else { return }
-        idleTimer = Timer.scheduledTimer(withTimeInterval: minutes * 60, repeats: false) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: minutes * 60, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.idleTimer = nil
@@ -928,6 +1165,15 @@ final class DictationController {
                 }
             }
         }
+        // A minute either way does not matter here, and lets macOS fold this wake-up into others.
+        timer.tolerance = min(60, minutes * 6)
+        idleTimer = timer
+    }
+
+    /// A recording ended without anything to transcribe (a tap, a key chord, Esc, an error): start
+    /// the idle countdown unless one is already running, so these never keep the model loaded.
+    private func rearmIdleUnload() {
+        if idleTimer == nil { scheduleIdleUnload() }
     }
 
     // MARK: Feedback
