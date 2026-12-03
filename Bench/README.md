@@ -103,7 +103,7 @@ Khudanpur, 2015). The corpus is downloaded on each run and never committed.
 | `pieces-20` | the app today: pieces of about 20 s while recording, cut at pauses |
 | `pieces-10`, `pieces-5` | shorter pieces: less left at the end, more requests, less context |
 | `whole-vocabulary`, `pieces-20-vocabulary` | the vocabulary sent as the prompt |
-| `whole-raw`, `whole-trim`, `whole-boost` | the whole-clip path without trimming silence and boosting quiet speech, or with only one of them |
+| `whole-raw`, `whole-trim-boost`, `whole-boost` | the whole-clip path untouched, trimmed and boosted (what the app sent before 0.3.5), or boosted only. The app now trims and doesn't boost: boosting made Whisper write words for noise without lowering the WER |
 
 The incremental path always trims and boosts its pieces the app's way; MurmurCore has no setting to
 change that yet.

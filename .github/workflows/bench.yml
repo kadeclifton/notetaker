@@ -96,6 +96,32 @@ jobs:
           build/bench/venv/bin/python scripts/bench-fetch.py --out build/bench/corpus
       - name: Run the benchmark
         run: swift run -c release MurmurBench run --model "$MODELS" --set "$SET" --out build/bench/results
+      - name: Details in the log
+        # The step summary has the table; this puts what each configuration got wrong where the log
+        # can be searched: its WER by kind of clip, and every word it wrote for a noise clip.
+        if: always()
+        run: |
+          python3 - build/bench/results/results.json <<'PY' || true
+          import json, sys
+
+          def walk(node):
+              if isinstance(node, dict):
+                  if "configuration" in node and "summary" in node:
+                      yield node
+                  for value in node.values():
+                      yield from walk(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      yield from walk(value)
+
+          for result in walk(json.load(open(sys.argv[1]))):
+              name = result["configuration"].get("title") or result["configuration"].get("id")
+              by_kind = ", ".join(f"{kind} {wer * 100:.1f}%" for kind, wer in sorted(result["summary"].get("werByKind", {}).items()))
+              print(f"{name}: WER by kind: {by_kind}")
+              for clip in result.get("clips") or []:
+                  if clip.get("kind") == "noise" and clip.get("text", "").strip():
+                      print(f"    noise clip {clip['id']}: {clip['text'].strip()!r}")
+          PY
       - name: Summary
         if: always()
         run: |
