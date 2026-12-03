@@ -56,10 +56,12 @@ jobs:
           lipo -archs build/Murmur.app/Contents/MacOS/Murmur | grep -qx arm64
           plutil -extract CFBundleShortVersionString raw build/Murmur.app/Contents/Info.plist | grep -qx 0.0.0-ci
           plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw build/Murmur.app/Contents/Info.plist | grep -qx murmur
-      - name: Screenshot every window
-        # Opens each window and state with made-up data and fails on any that drew nothing.
-        timeout-minutes: 6
-        run: build/Murmur.app/Contents/MacOS/Murmur --snapshots "$RUNNER_TEMP/screenshots"
+      - name: Screenshot every window, then measure Murmur at rest
+        # Opens each window and state with made-up data and fails on any that drew nothing. Then
+        # hides them all and fails if Murmur uses more than 1% of a core, or wakes more than twice
+        # a second, over the next minute: an animation or timer left running would show here.
+        timeout-minutes: 8
+        run: build/Murmur.app/Contents/MacOS/Murmur --snapshots "$RUNNER_TEMP/screenshots" --idle-probe 60
       - name: Screenshot report
         if: always()
         run: cat "$RUNNER_TEMP/screenshots/report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No screenshots were taken." >> "$GITHUB_STEP_SUMMARY"
@@ -143,10 +145,12 @@ jobs:
           codesign -d -r- build/Murmur.app 2>&1 | grep designated > req2.txt
           diff req1.txt req2.txt
           codesign --verify --verbose build/Murmur.app
-      - name: Screenshot every window
-        # Opens each window and state with made-up data and fails on any that drew nothing.
-        timeout-minutes: 6
-        run: build/Murmur.app/Contents/MacOS/Murmur --snapshots "$RUNNER_TEMP/screenshots"
+      - name: Screenshot every window, then measure Murmur at rest
+        # Opens each window and state with made-up data and fails on any that drew nothing. Then
+        # hides them all and fails if Murmur uses more than 1% of a core, or wakes more than twice
+        # a second, over the next minute: an animation or timer left running would show here.
+        timeout-minutes: 8
+        run: build/Murmur.app/Contents/MacOS/Murmur --snapshots "$RUNNER_TEMP/screenshots" --idle-probe 60
       - name: Screenshot report
         if: always()
         run: cat "$RUNNER_TEMP/screenshots/report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No screenshots were taken." >> "$GITHUB_STEP_SUMMARY"

@@ -64,11 +64,20 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         try? await stream.stopCapture()
     }
 
+    deinit {
+        // A backstop for a capture dropped without stop(): don't leave the stream running.
+        stream?.stopCapture { _ in }
+    }
+
     /// Everything captured since the last call.
     func takeRecorded() -> [Float] { buffer.drain() }
 
     /// ScreenCaptureKit skips stretches of silence, so a gap here does not mean capture stopped.
     var secondsSinceAudio: Double? { nil }
+
+    /// Nothing to do: a gap says nothing here (see `secondsSinceAudio`), and a stream that fails
+    /// reports it through `onStop`.
+    func recover() {}
 
     // MARK: SCStreamOutput
 

@@ -53,6 +53,7 @@ final class CallWatcher {
     private var timer: Timer?
     private var stopObservingDevices: (() -> Void)?
     private var stopObservingUse: (() -> Void)?
+    private var stopObservingApps: (() -> Void)?
     private var launchObserver: NSObjectProtocol?
     private var panel: NSPanel?
     private var closeTimer: Timer?
@@ -65,6 +66,8 @@ final class CallWatcher {
         stopObservingDevices = nil
         stopObservingUse?()
         stopObservingUse = nil
+        stopObservingApps?()
+        stopObservingApps = nil
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
         detector = CallDetector()
@@ -73,6 +76,11 @@ final class CallWatcher {
             return
         }
         stopObservingDevices = AudioDevices.observeChanges { [weak self] in self?.observeMicrophones() }
+        // Where macOS names the app that records (14.2 and later): a call that starts recording from
+        // a headset already busy playing sound changes nothing about the device itself.
+        if #available(macOS 14.2, *) {
+            stopObservingApps = AudioDevices.observeAppsRecording { [weak self] in self?.poll() }
+        }
         // A call app opened while some other app already holds the mic.
         launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -89,7 +97,12 @@ final class CallWatcher {
 
     private func poll() {
         let murmur = isMurmurRecording()
-        let busy = murmur || AudioDevices.anyInputInUse()
+        let deviceRunning = AudioDevices.anyInputInUse()
+        // Where macOS names the app that records (14.2 and later), only another app recording counts:
+        // a headset's microphone device also runs while it merely plays sound, and Murmur's own
+        // recording is not a call. Before that, any running microphone counts.
+        let othersRecording = deviceRunning ? AudioDevices.otherAppsUsingInput() : false
+        let busy = murmur || (othersRecording ?? deviceRunning)
         var apps = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         if let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
             apps.removeAll { $0 == front }

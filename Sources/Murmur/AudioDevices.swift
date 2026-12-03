@@ -22,7 +22,12 @@ enum AudioDevices {
         set { UserDefaults.standard.set(newValue, forKey: preferenceKey) }
     }
 
-    /// Every device with input channels, in Core Audio's order.
+    /// Starts the UID of the private device Murmur records a call's audio through, so it is never
+    /// offered as a microphone or mistaken for one in use.
+    static let callAudioUIDPrefix = "Murmur.CallAudio."
+
+    /// Every device with input channels, in Core Audio's order. Murmur's own call-audio device is
+    /// left out.
     static func inputs() -> [InputDevice] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
@@ -34,7 +39,7 @@ enum AudioDevices {
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
         return ids.compactMap { id in
             guard inputChannels(of: id) > 0,
-                  let uid = string(kAudioDevicePropertyDeviceUID, of: id),
+                  let uid = string(kAudioDevicePropertyDeviceUID, of: id), !uid.hasPrefix(callAudioUIDPrefix),
                   let name = string(kAudioObjectPropertyName, of: id) else { return nil }
             return InputDevice(id: id, uid: uid, name: name)
         }
@@ -138,6 +143,31 @@ enum AudioDevices {
         }
     }
 
+    /// Calls `handler` on the main queue whenever some app starts or stops recording, or an app
+    /// starts or stops using audio at all. A microphone device that was already running (a headset
+    /// playing music) says nothing when a call starts recording from it; this does. macOS 14.2 and
+    /// later, where Core Audio names the process that records. Returns what stops it.
+    @available(macOS 14.2, *)
+    static func observeAppsRecording(_ handler: @escaping @MainActor () -> Void) -> () -> Void {
+        let listener = ProcessInputListener(notify: { MainActor.assumeIsolated { handler() } })
+        listener.start()
+        return { listener.stop() }
+    }
+
+    /// Core Audio's objects for the processes that use audio.
+    @available(macOS 14.2, *)
+    fileprivate static func processObjects() -> [AudioObjectID] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return [] }
+        return Array(processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
     private static func inputChannels(of id: AudioDeviceID) -> Int {
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
                                                  mScope: kAudioDevicePropertyScopeInput,
@@ -158,6 +188,72 @@ enum AudioDevices {
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
         return value.takeRetainedValue() as String
+    }
+}
+
+/// Listens to every audio process's "recording" flag, and to processes coming and going.
+/// Started, used and stopped on the main queue; its listeners run there too.
+@available(macOS 14.2, *)
+private final class ProcessInputListener {
+    private let notify: () -> Void
+    private var processes: [AudioObjectID] = []
+    private var listBlock: AudioObjectPropertyListenerBlock?
+    private var inputBlock: AudioObjectPropertyListenerBlock?
+
+    init(notify: @escaping () -> Void) {
+        self.notify = notify
+    }
+
+    func start() {
+        let input: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.notify() }
+        let list: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            self.watchProcesses()
+            self.notify()
+        }
+        inputBlock = input
+        listBlock = list
+        var address = Self.listAddress
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, list)
+        watchProcesses()
+    }
+
+    func stop() {
+        if let listBlock {
+            var address = Self.listAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listBlock)
+        }
+        if let inputBlock {
+            var address = Self.inputAddress
+            for process in processes { AudioObjectRemovePropertyListenerBlock(process, &address, .main, inputBlock) }
+        }
+        processes = []
+        listBlock = nil
+        inputBlock = nil
+    }
+
+    /// Listens to the processes there are now, and stops listening to those that have gone.
+    private func watchProcesses() {
+        guard let inputBlock else { return }
+        let current = AudioDevices.processObjects()
+        var address = Self.inputAddress
+        for process in processes where !current.contains(process) {
+            AudioObjectRemovePropertyListenerBlock(process, &address, .main, inputBlock)
+        }
+        for process in current where !processes.contains(process) {
+            AudioObjectAddPropertyListenerBlock(process, &address, .main, inputBlock)
+        }
+        processes = current
+    }
+
+    private static var listAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static var inputAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningInput, mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
     }
 }
 #endif
