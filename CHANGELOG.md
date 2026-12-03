@@ -9,7 +9,8 @@ are on the [releases page](../../releases).
   and switches the second one (for keys pressed with the hotkey) off while it isn't needed. macOS
   answers that with a "switched off" notice, and Murmur answered the notice by switching it off
   again, endlessly: about 40% of a CPU core, plus work for the window server, all day. Murmur now
-  only switches a listener when it actually needs to change.
+  only switches a listener when it actually needs to change, and turns one back on at most once a
+  second, so even if macOS keeps switching it off (as Secure Keyboard Entry can), it can't spin.
 
 ## 0.3.3
 
