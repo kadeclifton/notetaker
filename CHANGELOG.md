@@ -3,6 +3,14 @@
 What changed in each Murmur release. Betas of a version carry its list as it grows. Older releases
 are on the [releases page](../../releases).
 
+## 0.3.4
+
+- **The battery drain is fixed at its real cause.** Murmur listens to the keyboard in two parts,
+  and switches the second one (for keys pressed with the hotkey) off while it isn't needed. macOS
+  answers that with a "switched off" notice, and Murmur answered the notice by switching it off
+  again, endlessly: about 40% of a CPU core, plus work for the window server, all day. Murmur now
+  only switches a listener when it actually needs to change.
+
 ## 0.3.3
 
 - **Murmur uses next to no power again while you aren't dictating.** Since 0.3.0 the hidden pill

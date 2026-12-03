@@ -159,10 +159,13 @@ private final class TapContext: @unchecked Sendable {
         updateKeysTap()
     }
 
-    /// The keys tap is on while the hotkey is held or Murmur wants Esc; off otherwise.
+    /// The keys tap is on while the hotkey is held or Murmur wants Esc; off otherwise. Only a real
+    /// change is sent: switching a tap off makes macOS send it a "tap disabled" event, so switching
+    /// it off again in answer would go round forever (it did, at about 40% of a CPU core).
     private func updateKeysTap() {
         let (keys, on) = lock.withLock { (keysTap, !stopped && (watchKeys || hotkeyHeld)) }
-        if let keys { CGEvent.tapEnable(tap: keys, enable: on) }
+        guard let keys, CGEvent.tapIsEnabled(tap: keys) != on else { return }
+        CGEvent.tapEnable(tap: keys, enable: on)
     }
 
     private static func mask(_ type: CGEventType) -> UInt64 { 1 << UInt64(type.rawValue) }
@@ -190,9 +193,12 @@ private final class TapContext: @unchecked Sendable {
         if lock.withLock({ stopped }) { return passThrough }
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // macOS turned the tap off, so key-ups may have been missed. Turn it back on and
-            // ask the hardware whether the hotkey is really still down.
-            if let tap = lock.withLock({ self.tap }) { CGEvent.tapEnable(tap: tap, enable: true) }
+            // A tap was turned off: by macOS (so key-ups may have been missed), or by Murmur itself
+            // switching the keys tap off, which sends this too. Turn back on only what should be on,
+            // and ask the hardware whether the hotkey is really still down.
+            if let tap = lock.withLock({ self.tap }), !CGEvent.tapIsEnabled(tap: tap) {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
             updateKeysTap()
             if hotkeyIsDown && !hotkeyPhysicallyDown() { setHotkey(down: false) }
             return passThrough
