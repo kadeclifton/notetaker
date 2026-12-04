@@ -294,8 +294,8 @@ own, get a link to the release page instead.
 
 - **Murmur still asks for a permission that System Settings shows as on.** The switch belongs to an
   older build of Murmur. Open **Settings → About → Setup…**, click **Reset Murmur's Permissions and
-  Ask Again**, and allow them. Building from source? See "Keep permissions across rebuilds" in
-  [CONTRIBUTING.md](../CONTRIBUTING.md).
+  Ask Again**, and allow them. Building from source? Run `scripts/setup-signing.sh` once, and
+  rebuilds keep their permissions.
 - **Nothing happens when I hold fn.** Check Input Monitoring, then quit and reopen Murmur. Check that
   the 🌐 key is set to "Do Nothing". Try another hotkey in Settings → General to rule out fn.
 - **The pill shows but no text appears.** Grant Accessibility and restart Murmur. The transcript is

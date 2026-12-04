@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds whisper.cpp's whisper-server on Linux for the speech benchmark (Bench/README.md), at the
+# Builds whisper.cpp's whisper-server on Linux for the speech benchmark, at the
 # version and commit that scripts/build-whisper.sh pins for the app. CPU only: no Core ML or Metal.
 #
 #   scripts/bench-build-whisper.sh          # into build/bench/whisper/bin

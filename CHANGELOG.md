@@ -146,7 +146,7 @@ are on the [releases page](../../releases).
 
 ## 0.2.6
 
-- The same app as 0.2.5: it was tagged from the wrong commit. Its changes are in 0.2.7.
+- **The same app as 0.2.5.** It was tagged from the wrong commit; its changes are in 0.2.7.
 
 ## 0.2.5
 

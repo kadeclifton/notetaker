@@ -1,0 +1,270 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3908f45..57aff31 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -46,12 +46,6 @@ are on the [releases page](../../releases).
+   time. Every looping animation (the working bars, the recording lights, the typing dots and the
+   spinners) now stops whenever its window is off screen.
+ 
+-## 0.3.2
+-
+-- **Time saved, at your typing speed.** Set how many words a minute you type in Settings → General,
+-  and the time saved in Settings, the menu bar panel and the widget is measured against your own
+-  speed instead of a fixed 40.
+-
+ ## 0.3.1
+ 
+ - **Safer updates.** Murmur installs an update only if it is signed through Apple's Developer ID
+diff --git a/Sources/Murmur/DictationController.swift b/Sources/Murmur/DictationController.swift
+index 5e0e1cc..7b48e6a 100644
+--- a/Sources/Murmur/DictationController.swift
++++ b/Sources/Murmur/DictationController.swift
+@@ -41,8 +41,6 @@ final class DictationController {
+     private var systemObservers: [NSObjectProtocol] = []
+     /// Ticks since the last check that a held hotkey is still physically down.
+     private var ticksSinceKeyCheck = 0
+-    /// The typing speed's widget update waits for the stepper to settle.
+-    private var typingSpeedUpdate: Task<Void, Never>?
+     /// How many warnings the meeting being recorded had when the menu last heard about it.
+     var meetingWarningsShown = 0
+ 
+@@ -524,18 +522,6 @@ final class DictationController {
+         onChange?()
+     }
+ 
+-    /// The typing speed changed in Settings: the menu panel and the widget show the new time saved.
+-    /// The widget is redrawn once the stepper has settled for a second, not at every step.
+-    func typingSpeedChanged() {
+-        onChange?()
+-        typingSpeedUpdate?.cancel()
+-        typingSpeedUpdate = Task { @MainActor [weak self] in
+-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+-            guard let self, !Task.isCancelled else { return }
+-            self.updateWidget(urgent: true)
+-        }
+-    }
+-
+     /// Counts the words, adds the text to Recent and tells the widget.
+     func remember(_ text: String, mode: DictationMode, spoken: TimeInterval = 0) {
+         stats.record(words: UsageStats.wordCount(text), spoken: spoken)
+@@ -553,7 +539,7 @@ final class DictationController {
+         }
+         let started = meeting.map { Date().addingTimeInterval(-$0.elapsed) }
+         widget.publish(WidgetSnapshot.make(stats: stats, lastMeeting: widgetMeeting, meetingStarted: started,
+-                                           hotkey: hotkeyDescription, typingSpeed: TypingSpeed.current()), urgent: urgent)
++                                           hotkey: hotkeyDescription), urgent: urgent)
+     }
+ 
+     /// A meeting's notes were saved: the widget shows the newest at once.
+diff --git a/Sources/Murmur/SettingsGeneral.swift b/Sources/Murmur/SettingsGeneral.swift
+index 3aa4bef..46f43f2 100644
+--- a/Sources/Murmur/SettingsGeneral.swift
++++ b/Sources/Murmur/SettingsGeneral.swift
+@@ -80,13 +80,6 @@ struct GeneralTab: View {
+ private struct StatsSection: View {
+     let controller: DictationController
+     @State private var confirmReset = false
+-    /// The person's own typing speed, which time saved is measured against.
+-    @AppStorage(TypingSpeed.defaultsKey) private var typingSpeed = TypingSpeed.standard
+-
+-    /// The typing speed, kept within a sensible range whatever is typed into the field.
+-    private var speed: Binding<Int> {
+-        Binding(get: { TypingSpeed.clamped(typingSpeed) }, set: { typingSpeed = TypingSpeed.clamped($0) })
+-    }
+ 
+     var body: some View {
+         let today = controller.stats.summary(lastDays: 1)
+@@ -110,32 +103,15 @@ private struct StatsSection: View {
+                 }
+             }
+             .padding(.vertical, Theme.Space.xs)
+-            LabeledContent("Your typing speed") {
+-                HStack(spacing: Theme.Space.xs) {
+-                    TextField("Typing speed", value: speed, format: .number)
+-                        .labelsHidden()
+-                        .multilineTextAlignment(.trailing)
+-                        .monospacedDigit()
+-                        .frame(width: 52)
+-                        .accessibilityLabel("Typing speed, in words a minute")
+-                    Stepper("Typing speed", value: speed, in: TypingSpeed.range, step: 5)
+-                        .labelsHidden()
+-                        .accessibilityLabel("Typing speed")
+-                    Text("words a minute").foregroundStyle(Theme.secondaryText)
+-                }
+-            }
+             HStack {
+-                Text("Time saved compares your words with typing at this speed, on this Mac only. Most people type about \(TypingSpeed.standard) words a minute; an online typing test tells you yours.")
++                Text("Time saved compares your words with typing at \(Int(UsageStats.typingWPM)) words a minute, on this Mac only.")
+                     .captionStyle()
+                     .frame(maxWidth: .infinity, alignment: .leading)
+-                Button("Reset Stats") { confirmReset = true }.controlSize(.small).fixedSize()
++                Button("Reset") { confirmReset = true }.controlSize(.small).fixedSize()
+             }
+         }
+-        .onChange(of: typingSpeed) { controller.typingSpeedChanged() }
+         .confirmationDialog("Reset your dictation stats?", isPresented: $confirmReset) {
+             Button("Reset", role: .destructive) { controller.resetStats() }
+-        } message: {
+-            Text("Your typing speed stays as it is.")
+         }
+     }
+ 
+@@ -143,7 +119,7 @@ private struct StatsSection: View {
+     private func tiles(today: UsageStats.Summary, week: UsageStats.Summary, quarter: UsageStats.Summary) -> some View {
+         StatTile(value: today.words.formatted(), label: "words today")
+         StatTile(value: week.words.formatted(), label: "this week")
+-        StatTile(value: Self.saved(quarter.minutesSaved(typingAt: speed.wrappedValue)), label: "saved in 90 days")
++        StatTile(value: Self.saved(quarter.minutesSaved), label: "saved in 90 days")
+     }
+ 
+     /// "45 min", "3 h 20 min".
+diff --git a/Sources/Murmur/StatusMenu.swift b/Sources/Murmur/StatusMenu.swift
+index 26de10a..d8e7c8f 100644
+--- a/Sources/Murmur/StatusMenu.swift
++++ b/Sources/Murmur/StatusMenu.swift
+@@ -204,7 +204,7 @@ final class StatusMenu: NSObject {
+         state.meetingShortcut = controller.meetingShortcutName
+         let today = controller.stats.summary(lastDays: 1)
+         state.wordsToday = today.words
+-        state.minutesSavedToday = Int(today.minutesSaved(typingAt: TypingSpeed.current()).rounded())
++        state.minutesSavedToday = Int(today.minutesSaved.rounded())
+         state.week = controller.stats.wordsPerDay(last: 7)
+         state.recent = controller.recent.items.map {
+             MenuState.Recent(id: $0.id, text: $0.preview, date: $0.date, composed: $0.mode == .compose)
+diff --git a/Sources/MurmurCore/TypingSpeed.swift b/Sources/MurmurCore/TypingSpeed.swift
+deleted file mode 100644
+index f9322a6..0000000
+--- a/Sources/MurmurCore/TypingSpeed.swift
++++ /dev/null
+@@ -1,21 +0,0 @@
+-import Foundation
+-
+-/// How fast the person types, in words a minute. "Time saved" compares dictating with typing at
+-/// this speed. It is set in Settings → General and kept on this Mac, like the stats themselves.
+-public enum TypingSpeed {
+-    public static let defaultsKey = "typingWordsPerMinute"
+-    /// About how fast most people type.
+-    public static let standard = 40
+-    public static let range = 10...200
+-
+-    /// `value`, kept within `range`.
+-    public static func clamped(_ value: Int) -> Int {
+-        min(max(value, range.lowerBound), range.upperBound)
+-    }
+-
+-    /// The speed saved in `defaults`, or `standard` when none has been set.
+-    public static func current(in defaults: UserDefaults = .standard) -> Int {
+-        guard defaults.object(forKey: defaultsKey) != nil else { return standard }
+-        return clamped(defaults.integer(forKey: defaultsKey))
+-    }
+-}
+diff --git a/Sources/MurmurCore/UsageStats.swift b/Sources/MurmurCore/UsageStats.swift
+index d3b0f91..f56df27 100644
+--- a/Sources/MurmurCore/UsageStats.swift
++++ b/Sources/MurmurCore/UsageStats.swift
+@@ -12,6 +12,8 @@ public struct UsageStats: Codable, Equatable, Sendable {
+     /// "2026-09-24" → that day's totals. Only the last `keepDays` are kept.
+     public private(set) var days: [String: Day] = [:]
+     public static let keepDays = 90
++    /// Typing speed the time saved is measured against, words per minute.
++    public static let typingWPM = 40.0
+ 
+     public init() {}
+ 
+@@ -31,11 +33,8 @@ public struct UsageStats: Codable, Equatable, Sendable {
+         public var words = 0
+         public var dictations = 0
+         public var spoken: Double = 0
+-        /// Minutes it would have taken to type at `wordsPerMinute` (see `TypingSpeed`), minus the
+-        /// minutes spent talking.
+-        public func minutesSaved(typingAt wordsPerMinute: Int) -> Double {
+-            max(0, Double(words) / Double(max(wordsPerMinute, 1)) - spoken / 60)
+-        }
++        /// Minutes it would have taken to type, minus the minutes spent talking.
++        public var minutesSaved: Double { max(0, Double(words) / UsageStats.typingWPM - spoken / 60) }
+     }
+ 
+     /// The last `days` days, today included.
+diff --git a/Sources/MurmurCore/WidgetSnapshot.swift b/Sources/MurmurCore/WidgetSnapshot.swift
+index 9cfe74a..99575aa 100644
+--- a/Sources/MurmurCore/WidgetSnapshot.swift
++++ b/Sources/MurmurCore/WidgetSnapshot.swift
+@@ -58,14 +58,13 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
+     }
+ 
+     public static func make(stats: UsageStats, lastMeeting: MeetingFile?, meetingStarted: Date?, hotkey: String,
+-                            typingSpeed: Int = TypingSpeed.standard,
+                             now: Date = Date(), calendar: Calendar = .current) -> WidgetSnapshot {
+         let today = stats.summary(lastDays: 1, now: now, calendar: calendar)
+         let start = calendar.startOfDay(for: now)
+         let week = stats.wordsPerDay(last: 7, now: now, calendar: calendar).enumerated().map { index, words in
+             Day(date: calendar.date(byAdding: .day, value: index - 6, to: start) ?? start, words: words)
+         }
+-        return WidgetSnapshot(updated: now, wordsToday: today.words, minutesSavedToday: today.minutesSaved(typingAt: typingSpeed), week: week,
++        return WidgetSnapshot(updated: now, wordsToday: today.words, minutesSavedToday: today.minutesSaved, week: week,
+                               lastMeeting: lastMeeting.map(Meeting.init(file:)), meetingStarted: meetingStarted,
+                               hotkey: hotkey)
+     }
+diff --git a/Tests/MurmurCoreTests/UsageStatsTests.swift b/Tests/MurmurCoreTests/UsageStatsTests.swift
+index d3be32e..a153b2b 100644
+--- a/Tests/MurmurCoreTests/UsageStatsTests.swift
++++ b/Tests/MurmurCoreTests/UsageStatsTests.swift
+@@ -18,10 +18,7 @@ final class UsageStatsTests: XCTestCase {
+         let week = stats.summary(lastDays: 7, now: now, calendar: calendar)
+         XCTAssertEqual(week.words, 500)
+         XCTAssertEqual(week.dictations, 2)
+-        XCTAssertEqual(week.minutesSaved(typingAt: 40), 500.0 / 40 - 150.0 / 60, accuracy: 0.001)
+-        XCTAssertEqual(week.minutesSaved(typingAt: 100), 500.0 / 100 - 150.0 / 60, accuracy: 0.001,
+-                       "a faster typist saves less")
+-        XCTAssertEqual(week.minutesSaved(typingAt: 400), 0, "never negative")
++        XCTAssertEqual(week.minutesSaved, 500.0 / 40 - 150.0 / 60, accuracy: 0.001)
+         XCTAssertEqual(stats.summary(lastDays: 30, now: now, calendar: calendar).words, 550)
+         stats.record(words: 1, spoken: 1, on: now.addingTimeInterval(95 * 86400), calendar: calendar)
+         XCTAssertEqual(stats.days.count, 1, "older than 90 days is dropped")
+@@ -39,16 +36,4 @@ final class UsageStatsTests: XCTestCase {
+         XCTAssertEqual(stats.wordsPerDay(last: 1, now: now, calendar: calendar), [30])
+         XCTAssertEqual(stats.wordsPerDay(last: 0, now: now, calendar: calendar), [])
+     }
+-
+-    func testTypingSpeedSetting() throws {
+-        let suite = "TypingSpeedTests-\(UUID().uuidString)"
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+-        defer { defaults.removePersistentDomain(forName: suite) }
+-        XCTAssertEqual(TypingSpeed.current(in: defaults), TypingSpeed.standard, "40 until it is set")
+-        defaults.set(72, forKey: TypingSpeed.defaultsKey)
+-        XCTAssertEqual(TypingSpeed.current(in: defaults), 72)
+-        defaults.set(5, forKey: TypingSpeed.defaultsKey)
+-        XCTAssertEqual(TypingSpeed.current(in: defaults), TypingSpeed.range.lowerBound, "kept within range")
+-        XCTAssertEqual(TypingSpeed.clamped(900), TypingSpeed.range.upperBound)
+-    }
+ }
+diff --git a/Tests/MurmurCoreTests/WidgetSnapshotTests.swift b/Tests/MurmurCoreTests/WidgetSnapshotTests.swift
+index 161fcbe..2e80267 100644
+--- a/Tests/MurmurCoreTests/WidgetSnapshotTests.swift
++++ b/Tests/MurmurCoreTests/WidgetSnapshotTests.swift
+@@ -19,10 +19,7 @@ final class WidgetSnapshotTests: XCTestCase {
+         let now = at("2026-11-02T18:00:00Z")
+         let snapshot = WidgetSnapshot.make(stats: stats, lastMeeting: nil, meetingStarted: nil, hotkey: "fn", now: now, calendar: calendar)
+         XCTAssertEqual(snapshot.wordsToday, 120)
+-        XCTAssertEqual(snapshot.minutesSavedToday, 120.0 / 40 - 36.0 / 60, accuracy: 0.001, "at the standard speed")
+-        let faster = WidgetSnapshot.make(stats: stats, lastMeeting: nil, meetingStarted: nil, hotkey: "fn",
+-                                         typingSpeed: 60, now: now, calendar: calendar)
+-        XCTAssertEqual(faster.minutesSavedToday, 120.0 / 60 - 36.0 / 60, accuracy: 0.001, "at the person's own speed")
++        XCTAssertEqual(snapshot.minutesSavedToday, 120 / UsageStats.typingWPM - 36.0 / 60, accuracy: 0.001)
+         XCTAssertEqual(snapshot.week.map(\.words), [0, 0, 0, 50, 0, 0, 120])
+         XCTAssertEqual(snapshot.week.map(\.words), stats.wordsPerDay(last: 7, now: now, calendar: calendar))
+         XCTAssertEqual(snapshot.week.first?.date, at("2026-10-27T00:00:00Z"))
+diff --git a/docs/USAGE.md b/docs/USAGE.md
+index 00cd817..37d48e7 100644
+--- a/docs/USAGE.md
++++ b/docs/USAGE.md
+@@ -55,8 +55,7 @@ With Keyboard navigation on in System Settings, Tab works too.
+ **Settings…** (⌘, in the panel) is one window with a searchable sidebar:
+ 
+ - **General**: the hotkey, whether plain fn cleans up too, the paste-last shortcut, your dictation
+-  this week and the time it saved (set **Your typing speed** to how fast you type, so the time saved
+-  is yours; it starts at 40 words a minute), **Text Size** (Default, Large or Larger: every Murmur window,
++  this week and the time it saved, **Text Size** (Default, Large or Larger: every Murmur window,
+   the panel, the pill and the call banner at once), launch at login, sounds, and the pill.
+ - **Speech**: the microphone, the speech engine and language, the speech model, the Neural Engine,
+   when to free the model's memory, how long the last dictation took, vocabulary and corrections.
