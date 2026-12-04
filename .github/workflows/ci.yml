@@ -176,6 +176,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the tags, for the released-changelog check
       - name: Check links in the docs
         run: python3 scripts/check-links.py
       - name: Check the repository's rules

@@ -1,22 +1,15 @@
 # Releasing
 
-Pushing a version tag builds, signs, notarizes and publishes Murmur
-(`.github/workflows/release.yml`).
+What only a person can do: the rest is `.github/workflows/release.yml` and the checks.
 
-## A release
+## Publish a version
 
-1. Make sure [CHANGELOG.md](../CHANGELOG.md) has a section for the version. The release notes are
-   that section followed by [INSTALL.md](INSTALL.md); `python3 scripts/release-notes.py v0.3.1`
-   prints them.
-2. Tag and push: `git tag v0.3.1 && git push origin v0.3.1`.
+`git tag v0.3.1 && git push origin v0.3.1`. A tag with a suffix, like `v0.3.1-beta.1`, is
+published as a pre-release for Macs on the Beta update channel.
 
-A tag with a suffix, like `v0.3.1-beta.1`, is published as a pre-release, offered only to Macs on
-the Beta update channel. Test it, then tag `v0.3.1` for everyone.
+## Set up signing once
 
-## Signing and notarization
-
-With an Apple Developer account, releases are signed with your Developer ID and notarized, so they
-open without warnings and keep their permissions across updates. Set up once:
+With an Apple Developer account, releases are signed with your Developer ID and notarized:
 
 1. Xcode → Settings → Accounts → your Apple ID → **Manage Certificates** → **+** → **Developer ID
    Application**.
@@ -33,21 +26,16 @@ open without warnings and keep their permissions across updates. Set up once:
    | `APPLE_APP_PASSWORD` | The app-specific password |
    | `APPLE_TEAM_ID` | Your 10-character Team ID (developer.apple.com → Membership) |
 
-Without the secrets, releases are ad-hoc signed: they work, but people need the `xattr` step in
+Without them, releases are ad-hoc signed: people need the `xattr` step in
 [INSTALL.md](INSTALL.md), the updater only links to new releases, and the widget shows no numbers.
 
-## The bundle ID
+## Before the repository changes owners
 
-macOS keys permissions, settings and the widget's app group to the bundle ID, and the updater only
-installs a download with the same one. It is derived from the repository's owner. If the
-repository might change owners, add a repository **variable** (not a secret) `MURMUR_BUNDLE_ID`
-with the current value first: changing the bundle ID of a released app strands every installed copy
-on its old version.
+The bundle ID is derived from the owner, and changing it strands every installed copy on its old
+version. Add a repository **variable** (not a secret) `MURMUR_BUNDLE_ID` with the current value
+first.
 
-## By hand, now and then
+## The social preview
 
-- Dependabot doesn't track whisper.cpp (pinned in `scripts/build-whisper.sh`, whose header says how
-  to move it), Homebrew's create-dmg or the Swift container image. When whisper.cpp moves, check
-  [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) against its licenses.
-- GitHub doesn't read the social preview from the repository: upload
-  `Resources/social-preview.png` (from `scripts/make-social-preview.py`) in Settings → General.
+GitHub doesn't read it from the repository: upload `Resources/social-preview.png` in Settings →
+General → Social preview.

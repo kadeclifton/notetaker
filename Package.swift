@@ -47,7 +47,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "MurmurCoreTests", dependencies: ["MurmurCore"]),
-        // The speech benchmark (Bench/README.md): accuracy and latency of MurmurCore's transcription
+        // The speech benchmark: accuracy and latency of MurmurCore's transcription
         // against recorded speech. Not part of the app; `swift run -c release MurmurBench run` runs it.
         .target(name: "MurmurBenchKit", dependencies: ["MurmurCore"], path: "Bench/Sources/MurmurBenchKit"),
         .executableTarget(name: "MurmurBench", dependencies: ["MurmurBenchKit", "MurmurCore"], path: "Bench/Sources/MurmurBench"),

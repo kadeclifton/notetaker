@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads speech models for the benchmark (Bench/README.md) from the same pinned Hugging Face
+# Downloads speech models for the speech benchmark from the same pinned Hugging Face
 # revision as the app, and checks each file's SHA-256 against the app's catalog
 # (Sources/MurmurCore/WhisperModels.swift, printed by `MurmurBench models`).
 #

@@ -84,9 +84,6 @@ Murmur is a Swift package with no third-party Swift dependencies.
   not dictating, and it frees the speech model's memory when idle. Every text color meets WCAG AA
   contrast in light and dark.
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) goes through the pieces and how a dictation and a
-meeting flow through them.
-
 ## How it was made
 
 Murmur was designed and built by directing Claude Code agents. Features, reviews and fixes were
@@ -107,8 +104,6 @@ scripts/setup-signing.sh        # optional, once: keeps macOS permissions across
 scripts/build-app.sh --install  # builds build/Murmur.app, installs it and opens it
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers what CI checks and how to send a change.
-
 ## Limitations
 
 - Apple Silicon only: whisper.cpp is too slow on Intel Macs for dictation to feel instant.
@@ -127,9 +122,8 @@ scripts/build-app.sh --install  # builds build/Murmur.app, installs it and opens
 - [docs/INSTALL.md](docs/INSTALL.md): install the app and finish setup.
 - [docs/USAGE.md](docs/USAGE.md): everything it does, permissions, local models and troubleshooting.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): the settings file and API keys.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works inside.
-- [docs/RELEASING.md](docs/RELEASING.md): tags, signing, notarization and the updater.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md),
+- [docs/RELEASING.md](docs/RELEASING.md): the Apple account, secrets and tags behind a release.
+- [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md),
   [CHANGELOG.md](CHANGELOG.md).
 
 ## Acknowledgements
@@ -142,4 +136,5 @@ its disk image is laid out with [create-dmg](https://github.com/create-dmg/creat
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). By contributing you agree that your contribution is licensed under it.
+Security problems go through [SECURITY.md](SECURITY.md), not an issue.

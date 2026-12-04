@@ -3,7 +3,8 @@ import MurmurBenchKit
 import MurmurCore
 
 // The speech benchmark: runs Murmur's transcription code against a corpus of real speech and
-// reports accuracy and latency per configuration. Bench/README.md explains how to run it.
+// reports accuracy and latency per configuration. The usage below lists the commands, and
+// .github/workflows/bench.yml sets everything up from scratch on Linux.
 
 let usage = """
     Usage:

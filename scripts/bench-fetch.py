@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the speech benchmark's corpus (Bench/README.md) as Bench/corpus.json describes it.
+"""Builds the speech benchmark's corpus as Bench/corpus.json describes it.
 
 Downloads a small LibriSpeech sample from Hugging Face as parquet, at a pinned revision and with
 SHA-256 checks, decodes it to 16 kHz mono 16-bit WAV, and writes manifest.json for MurmurBench:

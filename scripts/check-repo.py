@@ -68,6 +68,37 @@ def changelog_bullets_have_bold_leads() -> list[str]:
     return problems
 
 
+def released_sections_gain_no_bullets() -> list[str]:
+    """A version's release notes are published when its tag is pushed, so a bullet added to a
+    released version's section never reaches anyone: new bullets go in a section for the next
+    version. Uses the tags this clone has (CI fetches them all)."""
+    tags = set(subprocess.run(["git", "-C", str(ROOT), "tag", "-l", "v*"],
+                              capture_output=True, text=True).stdout.split())
+
+    def bullets(text: str) -> dict[str, int]:
+        counts, section = {}, None
+        for line in text.splitlines():
+            heading = re.match(r"^## (\d+\.\d+\.\d+)\s*$", line)
+            if heading:
+                section = heading.group(1)
+                counts[section] = 0
+            elif section and line.startswith("- "):
+                counts[section] += 1
+        return counts
+
+    problems = []
+    for version, count in bullets((ROOT / "CHANGELOG.md").read_text()).items():
+        if f"v{version}" not in tags:
+            continue
+        released = subprocess.run(["git", "-C", str(ROOT), "show", f"v{version}:CHANGELOG.md"],
+                                  capture_output=True, text=True)
+        before = bullets(released.stdout).get(version) if released.returncode == 0 else None
+        if before is not None and count > before:
+            problems.append(f"CHANGELOG.md: {version} is already released (tag v{version}), so its new bullets "
+                            f"would never be shown; put them in a section for the next version, above it.")
+    return problems
+
+
 def publisher_not_in_source() -> list[str]:
     """Builds derive who publishes them from the repository they are built from (AppIdentity,
     scripts/build-app.sh), so a fork works without edits: no file names this repository."""
@@ -131,6 +162,7 @@ CHECKS = [
     app_files_are_macos_only,
     looping_animations_stop_off_screen,
     changelog_bullets_have_bold_leads,
+    released_sections_gain_no_bullets,
     publisher_not_in_source,
     api_keys_are_listed,
     screenshots_in_docs_exist,

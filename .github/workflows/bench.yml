@@ -1,6 +1,6 @@
 name: Speech benchmark
 
-# Accuracy and latency of MurmurCore's transcription on recorded speech (Bench/README.md).
+# Accuracy and latency of MurmurCore's transcription on recorded speech.
 # Pull requests that touch the transcription code measure base.en; run it by hand for larger models.
 on:
   workflow_dispatch:

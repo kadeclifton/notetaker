@@ -12,7 +12,7 @@ public enum Report {
                          + "\(first.environment.cpu), \(first.environment.os).")
             lines.append("")
             lines.append("Timings on a Linux CPU only compare these configurations with each other; how fast it feels "
-                         + "on a Mac needs Apple Silicon. Bench/README.md explains each column.")
+                         + "on a Mac needs Apple Silicon. The columns are explained at the end.")
             lines.append("")
         }
         for model in results.models {
@@ -23,8 +23,26 @@ public enum Report {
                 lines += ["No baseline for \(model.model) yet (Bench/baseline.json).", ""]
             }
         }
+        if !results.models.isEmpty { lines += legend }
         return lines.joined(separator: "\n")
     }
+
+    /// What each column means, under the tables.
+    static let legend = [
+        "<details><summary>The columns</summary>", "",
+        "- **WER**: word error rate over the short, long and quiet clips, weighted by words, after normalizing "
+            + "both texts (lower case, no punctuation, numbers as words, Mr., Dr. and St. spelled out).",
+        "- **Formatted WER**: the same with case and punctuation kept, against LibriSpeech-PC. Higher by "
+            + "nature: compare it between configurations, not with the WER.",
+        "- **Names**: vocabulary names in the references that came out spelled right.",
+        "- **Noise words**: words written for the clips of silence, room tone and noise, and in how many "
+            + "of them. A silent recording is skipped before transcribing, as in the app.",
+        "- **RTF**: time spent waiting on whisper-server per second of audio.",
+        "- **Release p50, p90**: from the last second of audio (the key let go) to the final text, over the "
+            + "speech clips. **Release, long clips**: the mean for the long clips alone.",
+        "- **Requests**: requests sent to whisper-server.",
+        "", "</details>", "",
+    ]
 
     /// The changes beyond the tolerances, one sentence each, for warnings in the log.
     public static func warnings(_ results: BenchResults, baseline: BenchResults?, tolerances: Tolerances) -> [String] {
