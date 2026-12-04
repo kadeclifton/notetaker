@@ -183,6 +183,7 @@ def diff(dir: str):
 def audit(transcript: str, dir: str):
     dir = str(pathlib.Path(dir).resolve())
     opened, outside = [], []
+    cwd = str(REPO)  # where a subagent's shell and search tools start
     for line in open(transcript):
         try:
             entry = json.loads(line)
@@ -196,6 +197,17 @@ def audit(transcript: str, dir: str):
                 continue
             data = block.get("input") or {}
             text = " ".join(str(data.get(k, "")) for k in ("file_path", "path", "pattern", "command", "glob"))
+            if block["name"] in ("Grep", "Glob") and not str(data.get("path", "")).startswith(dir):
+                outside.append(f"{block['name']} without a path inside the replicate: {data.get('pattern')}")
+            if block["name"] == "Bash":
+                command = str(data.get("command", ""))
+                moves = re.findall(r"(?:^|[;&|]\s*)cd\s+(\S+)", command)
+                start = moves[0] if moves else cwd
+                reads = re.search(r"\b(ls|cat|grep|rg|find|sed|head|tail|git|swift)\b", command)
+                if reads and not start.startswith(dir) and (moves or dir not in command):
+                    outside.append(f"Bash in {start}: {command[:120]}")
+                if moves:
+                    cwd = moves[-1]
             for path in re.findall(r"(/(?:home|tmp|root|src|opt|usr)[^\s'\"`;|&)]*)", text):
                 if not (path.startswith(dir) or path.startswith("/src") or path.startswith("/usr")
                         or path.startswith("/opt") or path == "/tmp" or path.startswith("/root/.ccr")):
