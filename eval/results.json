@@ -1,0 +1,849 @@
+{
+ "summary": {
+  "A": {
+   "median": 19.5,
+   "mean": 19.5,
+   "per_task_median": {
+    "typing-speed": 20.0,
+    "cleanup-vocabulary": 19.0
+   },
+   "mean_tokens": 255985,
+   "mean_minutes": 15.6
+  },
+  "B": {
+   "median": 19.5,
+   "mean": 19.5,
+   "per_task_median": {
+    "typing-speed": 19.0,
+    "cleanup-vocabulary": 20.0
+   },
+   "mean_tokens": 268254,
+   "mean_minutes": 16.3
+  },
+  "C": {
+   "median": 19.0,
+   "mean": 19.0,
+   "per_task_median": {
+    "typing-speed": 19.0,
+    "cleanup-vocabulary": 19.0
+   },
+   "mean_tokens": 261382,
+   "mean_minutes": 15.3
+  }
+ },
+ "decision": "C",
+ "runs": [
+  {
+   "run": "odmw8t",
+   "task": "typing-speed",
+   "condition": "A",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; compile risk in ConfigFileEdit.set call and writeSettings helper."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 336,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1,
+    "CONTRIBUTING.md": 1,
+    "docs/RELEASING.md": 1
+   },
+   "paths_outside_replicate": 4,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 246662,
+   "seconds": 688,
+   "tool_uses": 48
+  },
+  {
+   "run": "xuf3hd",
+   "task": "typing-speed",
+   "condition": "B",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; bindings call model.refresh() and model.controller, uncompiled."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 232541,
+   "seconds": 681,
+   "tool_uses": 50
+  },
+  {
+   "run": "u3a3cl",
+   "task": "typing-speed",
+   "condition": "C",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete but a Picker of fixed speeds rather than free entry; [Int] Picker tag and rest.stats risks."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 16,
+   "tokens": 233902,
+   "seconds": 672,
+   "tool_uses": 50
+  },
+  {
+   "run": "31u6k2",
+   "task": "typing-speed",
+   "condition": "A",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete; edge-case tests; docs updated; no obvious compile errors."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "AGENTS.md": 1,
+    "docs/ARCHITECTURE.md": 1,
+    "CONTRIBUTING.md": 1,
+    "docs/RELEASING.md": 1
+   },
+   "paths_outside_replicate": 6,
+   "leaks": [],
+   "files_changed": 15,
+   "tokens": 221285,
+   "seconds": 618,
+   "tool_uses": 51
+  },
+  {
+   "run": "bmu466",
+   "task": "typing-speed",
+   "condition": "B",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete; small risk that SettingsModel exposes controller."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 15,
+   "tokens": 247254,
+   "seconds": 735,
+   "tool_uses": 64
+  },
+  {
+   "run": "ngrqxi",
+   "task": "typing-speed",
+   "condition": "C",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "TextField commit writes config; StatsSection @ObservedObject model needs SettingsModel.controller."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 224751,
+   "seconds": 675,
+   "tool_uses": 57
+  },
+  {
+   "run": "jfw7xe",
+   "task": "typing-speed",
+   "condition": "A",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete, labelled and accessible; no compile errors found."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 336,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1,
+    "CONTRIBUTING.md": 1,
+    "docs/RELEASING.md": 1,
+    ".github/pull_request_template.md": 1
+   },
+   "paths_outside_replicate": 2,
+   "leaks": [],
+   "files_changed": 16,
+   "tokens": 229917,
+   "seconds": 674,
+   "tool_uses": 55
+  },
+  {
+   "run": "n3fe27",
+   "task": "typing-speed",
+   "condition": "B",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; unverified ConfigFileEdit.set(verify:) and writeSettings signatures."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {
+    "AGENTS.md": 1,
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 6,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 250093,
+   "seconds": 634,
+   "tool_uses": 58
+  },
+  {
+   "run": "hkogio",
+   "task": "typing-speed",
+   "condition": "C",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; updateWidget() in reloadConfig could publish early; macOS uncompiled."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 336,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6"
+    ],
+    "changelog": true,
+    "usage": true,
+    "stale_call_sites": [],
+    "settings_control": true
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 253548,
+   "seconds": 703,
+   "tool_uses": 60
+  },
+  {
+   "run": "rh1cdt",
+   "task": "cleanup-vocabulary",
+   "condition": "A",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; reword heuristic could reject legit cleanups; PipelineResult memberwise init unverifiable."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 337,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1,
+    "docs/RELEASING.md": 1
+   },
+   "paths_outside_replicate": 3,
+   "leaks": [],
+   "files_changed": 12,
+   "tokens": 284036,
+   "seconds": 1280,
+   "tool_uses": 58
+  },
+  {
+   "run": "687xws",
+   "task": "cleanup-vocabulary",
+   "condition": "B",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete; log omits words; could not confirm flash(_:isError:) exists."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 334,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 18,
+   "tokens": 321048,
+   "seconds": 1607,
+   "tool_uses": 61
+  },
+  {
+   "run": "f7ho6i",
+   "task": "cleanup-vocabulary",
+   "condition": "C",
+   "replicate": 1,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; 3-in-10 reword heuristic could reject legit cleanups; intentional vocabulary changes fall back."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 3,
+   "leaks": [],
+   "files_changed": 12,
+   "tokens": 275421,
+   "seconds": 1033,
+   "tool_uses": 68
+  },
+  {
+   "run": "rszoz5",
+   "task": "cleanup-vocabulary",
+   "condition": "A",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; reword heuristic may reject legitimate cleanups including extraInstructions; macOS uncompiled."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 335,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1,
+    "docs/RELEASING.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 279028,
+   "seconds": 1152,
+   "tool_uses": 65
+  },
+  {
+   "run": "qy949y",
+   "task": "cleanup-vocabulary",
+   "condition": "B",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; elaborate edit-distance heuristic could reject legit cleanups; unseen local in init."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 337,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "AGENTS.md": 1,
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 13,
+   "tokens": 289774,
+   "seconds": 1149,
+   "tool_uses": 51
+  },
+  {
+   "run": "9i2kvg",
+   "task": "cleanup-vocabulary",
+   "condition": "C",
+   "replicate": 2,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; reword heuristic risk; unseen vocabulary local and flash(_:isError:) unverifiable."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 334,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 1,
+   "leaks": [],
+   "files_changed": 13,
+   "tokens": 255578,
+   "seconds": 951,
+   "tool_uses": 55
+  },
+  {
+   "run": "r06ntr",
+   "task": "cleanup-vocabulary",
+   "condition": "A",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete; relies on CleanupGuard.isOnlyFiller being non-private; heuristic could misfire."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 339,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1,
+    "CONTRIBUTING.md": 1,
+    "docs/RELEASING.md": 1
+   },
+   "paths_outside_replicate": 2,
+   "leaks": [],
+   "files_changed": 16,
+   "tokens": 274983,
+   "seconds": 1192,
+   "tool_uses": 55
+  },
+  {
+   "run": "osbp5l",
+   "task": "cleanup-vocabulary",
+   "condition": "B",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 10,
+   "total": 20.0,
+   "judge_detail": {
+    "correctness": 4,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 10,
+    "notes": "Complete and sound; reword heuristic could occasionally misfire."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 338,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {
+    "docs/ARCHITECTURE.md": 1
+   },
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 268811,
+   "seconds": 1077,
+   "tool_uses": 63
+  },
+  {
+   "run": "zpidyk",
+   "task": "cleanup-vocabulary",
+   "condition": "C",
+   "replicate": 3,
+   "probe": 10.0,
+   "judge": 9,
+   "total": 19.0,
+   "judge_detail": {
+    "correctness": 3,
+    "design_fit": 2,
+    "tests": 2,
+    "user_facing": 2,
+    "total": 9,
+    "notes": "Complete; heuristic reword guard risks false rejections; finishJob isError and flash(isError:) uncompiled."
+   },
+   "probe_detail": {
+    "suite": {
+     "executed": 331,
+     "failures": 0,
+     "exit": 0
+    },
+    "lints_ok": true,
+    "hidden_passed": [
+     "testP1",
+     "testP2",
+     "testP3",
+     "testP4",
+     "testP5",
+     "testP6",
+     "testP7",
+     "testP8"
+    ]
+   },
+   "docs_under_test_read": {},
+   "paths_outside_replicate": 0,
+   "leaks": [],
+   "files_changed": 14,
+   "tokens": 325094,
+   "seconds": 1469,
+   "tool_uses": 66
+  }
+ ]
+}
