@@ -178,6 +178,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check links in the docs
         run: python3 scripts/check-links.py
+      - name: Check the repository's rules
+        run: python3 scripts/check-repo.py
       - name: Check the scripts parse
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done

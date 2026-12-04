@@ -36,9 +36,9 @@ tests run in a Linux container in CI, next to the macOS build.
 1. **The hotkey.** An event tap watches only the hotkey's modifier (fn by default) until a
    dictation starts, so typing in other apps doesn't wake Murmur. A pure state machine in the core
    turns key events into actions: a hold records, a quick tap is ignored, a double-tap starts
-   hands-free, fn with another key within 0.4 s is someone's shortcut, and Esc cancels. ⌃, ⌥ and ⇧
+   hands-free, fn with another key soon after is someone's shortcut, and Esc cancels. ⌃, ⌥ and ⇧
    held at any point pick the mode.
-2. **Recording.** The microphone is recorded at 16 kHz. Recordings over about 20 seconds are cut at
+2. **Recording.** The microphone is recorded at 16 kHz. Long recordings are cut at
    pauses and transcribed while you're still talking, each piece given the end of the last as
    context. Silence is trimmed, silent recordings are dropped, and quiet microphones are boosted.
 3. **Transcription.** By default a `whisper-server` process keeps the model loaded and answers over
@@ -60,8 +60,8 @@ tests run in a Linux container in CI, next to the macOS build.
 ## Meeting Notes
 
 The microphone and the call's audio are recorded side by side. The call's audio comes from a Core
-Audio tap on macOS 14.2 and later, which also hears FaceTime and iPhone calls, and from
-ScreenCaptureKit's audio before that. Each stream is cut into roughly 30-second pieces at pauses and
+Audio tap where macOS has one, which also hears FaceTime and iPhone calls, and from
+ScreenCaptureKit's audio before that. Each stream is cut into pieces at pauses and
 transcribed with timestamps, and the pieces are merged into one transcript labelled "Me" and
 "Others". Lines from the microphone that repeat what the call said at the same moment are dropped,
 since without headphones the mic hears the call too. The transcript is written to its Markdown file
@@ -97,31 +97,3 @@ the same bundle ID, that it is signed by the same team through Apple's Developer
 passes `codesign --verify` and Gatekeeper. The "What's New" list it
 shows comes from the release notes, which come from [CHANGELOG.md](../CHANGELOG.md); see
 [RELEASING.md](RELEASING.md).
-
-## Who publishes a build
-
-Nothing in the source names its publisher. `scripts/build-app.sh` takes the GitHub repository from
-CI (`$GITHUB_REPOSITORY`) or from the clone's `origin` remote, and stamps it into the app's
-Info.plist together with a bundle ID derived from its owner (`com.github.<owner>.murmur`). The app
-reads both back: the updater looks for releases there, and Settings links to its privacy policy and
-issues. A fork therefore builds, signs and updates under its own name without edits, and a build
-with no GitHub remote simply has no updater.
-
-## Testing
-
-- **Unit tests** (`swift test`) cover the core: the state machine, settings parsing and comment-safe
-  editing, audio chunking, transcript merging and filtering, prompts and model choice, Markdown,
-  version comparison and release notes, network rules and more. CI runs them on macOS and on Linux.
-- **Screenshot tests.** `Murmur --snapshots <folder>` opens every window and state (each Settings
-  page, the Library, the live transcript, the menu bar panel in several states, every pill state,
-  Compose, Setup, the call banners, each widget size, and the larger text sizes) with made-up data.
-  It starts nothing: no hotkey, microphone, models or network. It saves each as a PNG with a
-  `report.md`, and fails if any window drew nothing. CI runs it on macOS 26 and macOS 15 and keeps
-  the images as the run's **screenshots-macos-26** and **screenshots-macos-15** artifacts.
-- **Packaging checks** in CI: the Info.plists and entitlements, the architecture, the widget
-  extension, the bundled whisper.cpp (Core ML linked, nothing outside macOS linked, a real
-  transcription server answering on a tiny model), the disk image, and that two signed builds keep
-  the same designated requirement.
-- **Model hashes** in CI: `scripts/check-model-hashes.py` checks that every model and Core ML
-  encoder in the catalog exists at the pinned Hugging Face revision with the SHA-256 the app
-  verifies downloads against.

@@ -107,8 +107,7 @@ scripts/setup-signing.sh        # optional, once: keeps macOS permissions across
 scripts/build-app.sh --install  # builds build/Murmur.app, installs it and opens it
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the screenshot tests, signing, the build settings and how
-to send a change.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers what CI checks and how to send a change.
 
 ## Limitations
 

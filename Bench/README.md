@@ -11,17 +11,10 @@ to it comes with numbers. `MurmurBench` runs MurmurCore's own code, not a copy o
 
 ## In CI
 
-[bench.yml](../.github/workflows/bench.yml) runs on pull requests that change `Sources/MurmurCore`,
-`Bench/` or the benchmark's scripts, with the base.en model and every configuration. To measure
-small.en and large-v3-turbo, run it by hand: Actions, Speech benchmark, Run workflow. The table goes
-in the run's summary; `results.json` with every clip's transcript is in the `bench-results` artifact.
-
-The job builds whisper.cpp for the CPU at the version and commit that
-[build-whisper.sh](../scripts/build-whisper.sh) pins for the app, downloads the models from the same
-pinned Hugging Face revision as the app and checks their SHA-256 against the app's catalog, builds the
-corpus, and runs:
-
-    swift run -c release MurmurBench run --model base.en
+[bench.yml](../.github/workflows/bench.yml) runs it with base.en on pull requests that change the
+core or the benchmark; run it by hand (Actions → Speech benchmark → Run workflow) for other models.
+The table goes in the run's summary, and `results.json` with every clip's transcript in its
+`bench-results` artifact.
 
 ## Timings on Linux
 
@@ -95,16 +88,7 @@ Khudanpur, 2015). The corpus is downloaded on each run and never committed.
 
 ## The configurations
 
-[matrix.json](matrix.json) lists them; `--set` picks a named set and `--only` a few by id.
-
-| Id | What it measures |
-|:--|:--|
-| `whole` | the recording in one request when the key is let go: every short dictation |
-| `pieces-20` | the app today: pieces of about 20 s while recording, cut at pauses |
-| `pieces-10`, `pieces-5` | shorter pieces: less left at the end, more requests, less context |
-| `whole-vocabulary`, `pieces-20-vocabulary` | the vocabulary sent as the prompt |
-| `whole-raw`, `whole-trim`, `whole-boost` | the whole-clip path without trimming silence and boosting quiet speech, or with only one of them |
-
+[matrix.json](matrix.json) lists and names them; `--set` picks a named set and `--only` a few by id.
 The incremental path always trims and boosts its pieces the app's way; MurmurCore has no setting to
 change that yet.
 
@@ -141,13 +125,3 @@ That keeps each model's summary (not the clips) and adds or replaces those model
 exists, the summary shows each number's change, and a change beyond the tolerances in matrix.json
 (0.5 points of WER, 5 points of names, 3 noise words, 25% of time) is printed in bold and as a
 warning. The check never fails the run.
-
-## Files
-
-- `Bench/Sources/MurmurBenchKit`: scoring, pacing, results, the report and the Linux HTTP client, tested by
-  `Bench/Tests/MurmurBenchTests`.
-- `Bench/Sources/MurmurBench`: the command line.
-- [bench-build-whisper.sh](../scripts/bench-build-whisper.sh),
-  [bench-models.sh](../scripts/bench-models.sh), [bench-fetch.py](../scripts/bench-fetch.py) with
-  [bench-requirements.txt](../scripts/bench-requirements.txt), and
-  [bench-fake-server.py](../scripts/bench-fake-server.py).
